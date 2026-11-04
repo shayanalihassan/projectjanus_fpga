@@ -41,7 +41,11 @@ projectjanus_fpga/
 │       ├── frame_dump_tb.sv Saves simulated frames as images
 │       ├── ppm_to_png.py    Converts those frames to PNG
 │       ├── run_sims.sh      Runs everything with Icarus Verilog
-│       └── mutation_test.py Injects bugs to prove the testbenches catch them
+│       ├── mutation_test.py Injects bugs to prove the testbenches catch them
+│       └── live/            Interactive simulator: play the design in a window
+│           ├── run_live.sh  Builds and runs it
+│           ├── live_main.cpp The window, keyboard input and "monitor" logic
+│           └── live_stubs.sv Stand-ins for the Clocking Wizards and BUFG
 └── constraints/
     └── nexys_a7.xdc         Pin mapping (Digilent's master file, with used lines enabled)
 ```
@@ -281,6 +285,28 @@ python3 sim/standalone/mutation_test.py    # injects 29 bugs and checks each is 
 ```
 
 These use simple stand-ins for the Clocking Wizards (`sim/standalone/ip_stubs.sv`), so they test the logic and not the real clocks. They do not replace running the design in Vivado and on the board.
+
+### Playing the design in a window
+
+The interactive simulator runs the real `game_top` and shows its VGA outputs in a window, so you can try the game logic with your keyboard. It uses [Verilator](https://www.veripool.org/verilator/) rather than Icarus Verilog, which is far too slow for this.
+
+```bash
+brew install verilator sdl2
+sim/standalone/live/run_live.sh              # play
+sim/standalone/live/run_live.sh --selftest   # automatic check of the keys and picture
+```
+
+| Key | Board button |
+| --- | --- |
+| Arrow keys | `btn_u`, `btn_d`, `btn_l`, `btn_r` |
+| Spacebar | `btn_c` (centre) |
+| Esc | Quits the simulator |
+
+**It runs slower than the real board**, because every pixel of every frame is simulated. It reached about 15 fps on an Apple M5 Pro, compared with the board's 60, and the window title shows the current rate. The game logic keeps its real ratio of about one game tick per frame, so everything happens at the same fraction of real speed: at 15 fps, the block moves about a quarter as fast as on the board.
+
+It builds from the source files each time, so any change to `src/` is included the next time you run it. Like a monitor, it only uses the top-level outputs and finds its place in each frame from `hsync` and `vsync`, so broken sync gives a broken picture.
+
+This tests the logic only. It replaces the clocks with simple stand-ins, and has no real pins, cable or monitor, so it cannot find problems in those.
 
 ## Design notes and known limitations
 
