@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# Standalone simulation output
+sim/standalone/out/
+
+# Vivado project and build output. Only the sources in src/, sim/ and
+# constraints/ are tracked: everyone creates their own project from the README.
+vivado_project/
+*.xpr
+*.cache/
+*.gen/
+*.hw/
+*.ip_user_files/
+*.runs/
+*.sim/
+*.srcs/
+*.bit
+*.jou
+*.log
+*.str
+.Xil/
