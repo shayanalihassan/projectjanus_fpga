@@ -1,18 +1,20 @@
 # Project Janus A7 (working title)
 
-A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the class project for CS256 (Computer Architecture). It is a simplified remake of an earlier game of mine, *Project Janus*.
+A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the class project for CS256 (Computer Architecture). It is a simplified remake of an earlier game of mine, *Project Janus*, and recreates the idea behind the Nintendo DS game *Chronos Twins*: one player who exists in two points in time at once. See [the game concept](#game-concept).
 
-**Current stage: VGA output and one movable block.** The design drives a 1280×800 @ 60 Hz VGA signal and draws a white border, a navy background and an orange 32×32 block. You move the block with the directional buttons, and it cannot touch the border. The centre button returns it to the middle of the screen. Game logic and sprites come later.
+**Current stage: VGA output and one movable block.** The design drives a 1280×800 @ 60 Hz VGA signal and draws a white border, a navy background and an orange 32×32 block. You move the block with the directional buttons, and it cannot touch the border. The centre button returns it to the middle of the screen. The game itself, described below, has not been started.
 
 | Check | Status |
 | --- | --- |
 | All testbenches pass in Icarus Verilog and Verilator | Done |
 | Maps to Xilinx 7-series cells in Yosys | Done |
 | All three testbenches pass in Vivado's behavioural simulator | Done |
-| Test on the board | **Not working yet:** the bitstream loads, but there is no display output. Still to be investigated |
+| Test on the board | Done: the picture and controls behave as in the interactive simulator, at the full 60 Hz |
 
 ## Contents
 
+- [Game concept](#game-concept)
+- [Contributions](#contributions)
 - [Repository layout](#repository-layout)
 - [How the design works](#how-the-design-works)
 - [The modules](#the-modules)
@@ -23,6 +25,74 @@ A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the
 - [Troubleshooting](#troubleshooting)
 - [Simulating without Vivado](#simulating-without-vivado)
 - [Design notes and known limitations](#design-notes-and-known-limitations)
+
+## Game concept
+
+> This section describes the game as the project owner has explained it. Anything listed under [Not decided yet](#not-decided-yet) still needs a decision from the owner, so please do not treat suggestions here as settled.
+
+### Inspiration
+
+*Project Janus A7* is a simple recreation of [*Chronos Twins*](https://www.nintendoworldreport.com/game/1369/chronos-twins-nintendo-ds), a 2D platformer for the Nintendo DS, released in Europe in 2007 and developed by EnjoyUp Games. The DS has two screens, and the game used them to show the same player at two different points in time simultaneously.
+
+### The twin mechanic
+
+- **Two halves, two times.** The screen is split into a top half and a bottom half. Each half shows the same level at a different point in time, so each has its own platforms, walls and enemies.
+- **One player, two bodies.** A copy of the player, a *twin*, appears in each half. The same buttons control both, and they always move together.
+- **Locked physics.** The twins share a single physical state: they are always at the same position within their own half, and move with the same velocity.
+- **What one twin hits, both feel.** If either twin runs into a wall, both stop, even if the other has nothing in front of it. If either twin lands on a platform, both stop falling, even if the other is left standing in mid-air.
+
+**The challenge** is that neither half makes sense on its own. One half might show the player standing on nothing; the other half explains why. To get through a level, the player has to watch both halves at once.
+
+For example, imagine three floating platforms that must be jumped across. The first is in the top half, the second in the bottom half, and the third in the top half again. Each half on its own has an impossible gap, but together they form a path.
+
+### Combat
+
+- The player can fire a **projectile** that travels horizontally across the screen.
+- **Enemies are static.** They die when hit by a projectile.
+- If the player runs into an enemy, the player **loses health**.
+
+### How this maps to hardware
+
+These follow from the mechanic, and should guide the design:
+
+- **One position, not two.** The player's position and velocity are a single set of registers. Each half draws the player at that same position, offset into its own half. Two independent players that are kept in step would be more work and more error-prone.
+- **Collisions combine both halves.** A point counts as solid for the player if it is solid in the top half **or** the bottom half, at the same position within the half. That single rule produces both the wall behaviour and the platform behaviour above.
+- **Each half is 1280 × 400 pixels.** `drawcon` can tell which half it is drawing from `draw_y`, and the position within that half is `draw_y` for the top and `draw_y - 400` for the bottom.
+
+### Not decided yet
+
+The owner has yet to decide:
+
+- **Controls:** the board has five buttons (up, down, left, right, centre). Which one jumps and which fires?
+- **Projectiles:** do both twins fire? Does a projectile only affect enemies in its own half?
+- **Enemies:** does an enemy exist in only one half, and can only the twin in that half collide with it?
+- **Health:** is it shared? How is it shown, for example on screen, or using the board's LEDs or 7-segment display? And what happens when it runs out?
+- **Levels:** one screen per level, or scrolling? What counts as finishing a level?
+- **Movement:** gravity, jump height, and movement speed.
+- **Graphics:** which sprites to use, and where they come from.
+
+### How the game covers the demo marking scheme
+
+| Group Demo criterion (marks) | How the game covers it |
+| --- | --- |
+| User control of a moving object, respecting screen boundaries (2.5) | Done for the block; the twins will replace it |
+| A map or multiple objects, and interactions between them such as collisions (2.5) | Platforms and walls, enemies, projectiles, and the twin collision rule |
+| Extra features using other board inputs and outputs (2) | Not decided. Showing health on the LEDs or 7-segment display is one option |
+| Use of sprites from a memory block (2) | The next stage: see `classproject/sprites/README.md` in the course material |
+| Creative design ideas (1) | The twin mechanic itself |
+
+### Notes for contributors and coding agents
+
+- **Keep the handout's structure.** We are graded on following the course's structure. Keep `vga_out` as it is, keep all of `drawcon` combinational, and run game logic on the ~60 Hz `gameclk` in `game_top`. The handout allows moving game logic into its own module if that helps. Keep the handout's names, such as `curr_x`, `draw_r` and `blkpos_x`, wherever they still apply.
+- **Keep the tests working.** Update the testbenches in `sim/` along with the code, and make sure `sim/standalone/run_sims.sh` passes. Add matching bugs to `sim/standalone/mutation_test.py` for new logic. If you add a top-level input, also add a key for it in `sim/standalone/live/live_main.cpp`.
+- **Keep this README current**, including the status table and the list below.
+- **Record what you did** in [Contributions](#contributions), because the written reports are individual, and each of us has to explain our own part.
+
+## Contributions
+
+| Work | By |
+| --- | --- |
+| VGA output, drawing logic, moving block, testbenches, interactive simulator, this README | shayanalihassan, with Claude Code (an AI coding assistant) |
 
 ## Repository layout
 
@@ -268,7 +338,7 @@ write_schematic -format pdf -orientation landscape -force schematic.pdf
 | --- | --- |
 | Errors mentioning `IBUF`, overlapping instances, or placement of a clock pin and MMCM | Both wizards must have **Source = No buffer**. Re-customise them, then regenerate. |
 | `clk_wiz_0` or `clk_wiz_1` not found | Component names must match exactly, and the IP must be generated. |
-| Monitor says "no signal" or "out of range" | Check the cable and input source. Check that the monitor supports 1280×800, since a few do not. Check the bitstream was programmed. |
+| Monitor says "no signal" or "out of range" | Check the cable and input source. Check that the monitor supports 1280×800, since a few do not. Check the bitstream was programmed. **If you use a VGA-to-HDMI converter, it needs its own power**, usually through a separate USB cable. Without it, there is no picture at all. |
 | Picture is shifted or unstable | Check `clk_wiz_0` really is 83.46 MHz and is driving `vga_out`. Run `vga_out_tb`. |
 | Picture is there but the block does not move | Check the button pins in the XDC, and that `clk_wiz_1` is generated and running at about 5 MHz. |
 | Block moves much too fast or slow | `TICK_DIVIDE` should be `frequency of clk_wiz_1 in Hz ÷ 120`. |
