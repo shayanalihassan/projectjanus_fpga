@@ -94,6 +94,8 @@ The owner has yet to decide:
 | --- | --- |
 | VGA output, drawing logic, moving block, testbenches, interactive simulator, this README | shayanalihassan, with Claude Code (an AI coding assistant) |
 
+## updates
+| Split screen into two halves with twin blocks, updated testbenches | <your yousefalkhunaizi123> |
 ## Repository layout
 
 ```

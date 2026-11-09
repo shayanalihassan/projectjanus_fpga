@@ -78,7 +78,7 @@ module game_top_tb;
     realtime t1, t2;
 
     initial begin
-        check_pos(624, 384, "power-up position");
+        check_pos(624, 184, "power-up position");
 
         // Let the clock wizards lock before measuring anything
         #200us;
@@ -94,33 +94,35 @@ module game_top_tb;
         if (!within_one_percent(t2 - t1, 2 * TEST_TICK_DIVIDE * 200.0)) fail("game clock period wrong");
 
         // Each direction moves 4 pixels per tick
-        press(RIGHT, 5); check_pos(644, 384, "right");
-        press(LEFT, 10); check_pos(604, 384, "left");
-        press(DOWN, 5);  check_pos(604, 404, "down");
-        press(UP, 10);   check_pos(604, 364, "up");
+        press(RIGHT, 5); check_pos(644, 184, "right");
+        press(LEFT, 10); check_pos(604, 184, "left");
+        press(DOWN, 5);  check_pos(604, 204, "down");
+        press(UP, 10);   check_pos(604, 164, "up");
 
         // No button held: the block stays put
         repeat (10) @(negedge uut.gameclk);
-        check_pos(604, 364, "idle");
+        check_pos(604, 164, "idle");
 
         // Centre button returns to the centre
-        press(CENTRE, 1); check_pos(624, 384, "centre button");
+        press(CENTRE, 1); check_pos(624, 184, "centre button");
 
         // Hold each direction for far longer than it takes to reach the edge.
         // Start at 624, move in steps of 4: the last legal stops are 2 pixels
         // short of the border on all four sides.
-        press(RIGHT, 400); check_pos(1236, 384, "right limit");
-        press(DOWN, 400);  check_pos(1236, 756, "bottom limit");
-        press(LEFT, 400);  check_pos(12, 756, "left limit");
+        press(RIGHT, 400); check_pos(1236, 184, "right limit");
+        press(DOWN, 400);  check_pos(1236, 356, "bottom limit");
+        press(LEFT, 400);  check_pos(12, 356, "left limit");
         press(UP, 400);    check_pos(12, 12, "top limit");
 
         // Centre button overrides a direction held at the same time
-        press(CENTRE | RIGHT, 1); check_pos(624, 384, "centre beats direction");
+        press(CENTRE | RIGHT, 1); check_pos(624, 184, "centre beats direction");
 
         // Pixels reaching the outputs, in raster order within one frame
         check_pixel(5, 5, 12'hFFF, "border");
         check_pixel(100, 100, 12'h125, "background");
-        check_pixel(640, 400, 12'hF80, "block");
+        check_pixel(640, 200, 12'hF80, "top twin");
+        check_pixel(640, 400, 12'hFFF, "divider");
+        check_pixel(640, 600, 12'hF80, "bottom twin");
 
         // Blanking is applied at the top level too
         wait (uut.u_vga.hcount == 100);

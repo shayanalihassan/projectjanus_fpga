@@ -26,14 +26,16 @@ module game_top #(
     localparam int BORDER   = 10;
     localparam int BLK_SIZE = 32;
 
+    localparam int HALF_H   = SCREEN_H / 2;   // 400: the block moves within one half
+
     // Allowed range for the block's top-left corner: it must stay inside the border
     localparam logic [10:0] X_MIN    = BORDER;
     localparam logic [10:0] X_MAX    = SCREEN_W - BORDER - BLK_SIZE;
     localparam logic [10:0] X_CENTRE = (SCREEN_W - BLK_SIZE) / 2;
     localparam logic [10:0] X_STEP   = 4;
     localparam logic [9:0]  Y_MIN    = BORDER;
-    localparam logic [9:0]  Y_MAX    = SCREEN_H - BORDER - BLK_SIZE;
-    localparam logic [9:0]  Y_CENTRE = (SCREEN_H - BLK_SIZE) / 2;
+    localparam logic [9:0]  Y_MAX    = HALF_H - BORDER - BLK_SIZE;   // 358
+    localparam logic [9:0]  Y_CENTRE = (HALF_H - BLK_SIZE) / 2;      // 184
     localparam logic [9:0]  Y_STEP   = 4;
 
     logic clk_buf, pixclk, slowclk;

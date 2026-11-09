@@ -173,7 +173,7 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     const double seconds = double(SDL_GetPerformanceCounter() - start) / SDL_GetPerformanceFrequency();
     std::printf("speed: %.1f fps (real hardware: 60.0)\n", frames / seconds);
 
-    expect("start", 624, 384);
+    expect("start", 624, 184);
     const uint32_t corner = sim.framebuffer()[0];
     const uint32_t middle = sim.framebuffer()[100 * kWidth + 100];
     std::printf("border %08X, background %08X\n", corner, middle);
@@ -198,10 +198,10 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     moved(SDLK_UP, "up arrow", 0, -1);
 
     hold(SDLK_SPACE, 2);
-    expect("spacebar", 624, 384);
+    expect("spacebar", 624, 184);
 
     hold(SDLK_LEFT, 180);
-    expect("left limit", 12, 384);
+    expect("left limit", 12, 184);
 
     std::printf(errors == 0 ? "selftest: PASS\n" : "selftest: FAIL\n");
     return errors == 0 ? 0 : 1;

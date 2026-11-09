@@ -29,7 +29,7 @@ MUTANTS = [
     ("drawcon", "border 11 wide", "draw_x < BORDER", "draw_x <= BORDER"),
     ("drawcon", "right border missing", "draw_x >= SCREEN_W - BORDER ||", ""),
     ("drawcon", "block 33 wide", "draw_x < blkpos_x + BLK_SIZE", "draw_x <= blkpos_x + BLK_SIZE"),
-    ("drawcon", "block 33 tall", "draw_y < blkpos_y + BLK_SIZE", "draw_y <= blkpos_y + BLK_SIZE"),
+    ("drawcon", "block 33 tall", "half_y < blkpos_y + BLK_SIZE", "half_y <= blkpos_y + BLK_SIZE"),
     ("drawcon", "background on top", "blk_r != 4'h0 || blk_g != 4'h0 || blk_b != 4'h0", "1'b0"),
     ("game_top", "X step 5", "X_STEP   = 4", "X_STEP   = 5"),
     ("game_top", "Y step 2", "Y_STEP   = 4", "Y_STEP   = 2"),

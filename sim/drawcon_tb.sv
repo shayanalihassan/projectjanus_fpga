@@ -25,6 +25,7 @@ module drawcon_tb;
     task automatic sweep(input int bx, input int by);
         int blk_pixels = 0;
         int border_pixels = 0;
+        int hy;                          // NEW: y position inside the current half
         bit in_blk, in_border;
         logic [11:0] expected;
 
@@ -35,8 +36,9 @@ module drawcon_tb;
                 draw_x = x;
                 draw_y = y;
                 #1;
-                in_blk = (x >= bx && x < bx + 32 && y >= by && y < by + 32);
-                in_border = (x < 10 || x >= 1270 || y < 10 || y >= 790);
+                hy = (y >= 400) ? y - 400 : y;                                   // NEW
+                in_blk    = (x >= bx && x < bx + 32 && hy >= by && hy < by + 32); // CHANGED
+                in_border = (x < 10 || x >= 1270 || hy < 10 || hy >= 390);        // CHANGED
                 if (in_blk) begin
                     expected = 12'hF80;
                     blk_pixels++;
@@ -54,7 +56,7 @@ module drawcon_tb;
                 end
             end
         end
-        if (blk_pixels != 32 * 32) begin
+        if (blk_pixels != 2 * 32 * 32) begin    // CHANGED: two twins now
             errors++;
             $display("FAIL block (%0d,%0d): %0d block pixels", bx, by, blk_pixels);
         end
@@ -63,9 +65,9 @@ module drawcon_tb;
     endtask
 
     initial begin
-        sweep(624, 384);   // centre
+        sweep(624, 184);   // centre of a half
         sweep(12, 12);     // top-left limit
-        sweep(1236, 756);  // bottom-right limit
+        sweep(1236, 356);  // bottom-right limit
         sweep(0, 0);       // overlapping the border: the block must win
 
         if (errors == 0)

@@ -18,13 +18,20 @@ module drawcon #(
     localparam int SCREEN_W = 1280;
     localparam int SCREEN_H = 800;
 
+    localparam logic [9:0] HALF_H = 10'd400;   // each half is 1280 x 400
+
+    // y position inside whichever half is being drawn (0-399).
+    // Both halves use the same coordinates, so they draw the same things.
+    logic [9:0] half_y;
+    assign half_y = (draw_y >= HALF_H) ? (draw_y - HALF_H) : draw_y;
+
     logic [3:0] bg_r, bg_g, bg_b;
     logic [3:0] blk_r, blk_g, blk_b;
 
     // Background: white border within BORDER pixels of the edge, navy elsewhere
     always_comb begin
         if (draw_x < BORDER || draw_x >= SCREEN_W - BORDER ||
-            draw_y < BORDER || draw_y >= SCREEN_H - BORDER) begin
+            half_y < BORDER || half_y >= HALF_H - BORDER) begin
             bg_r = 4'hF;
             bg_g = 4'hF;
             bg_b = 4'hF;
@@ -38,8 +45,8 @@ module drawcon #(
     // Foreground: orange block with its top-left corner at (blkpos_x, blkpos_y).
     // The upper limits are exclusive so the block is exactly BLK_SIZE pixels wide.
     always_comb begin
-        if (draw_x >= blkpos_x && draw_x < blkpos_x + BLK_SIZE &&
-            draw_y >= blkpos_y && draw_y < blkpos_y + BLK_SIZE) begin
+       if (draw_x >= blkpos_x && draw_x < blkpos_x + BLK_SIZE &&
+            half_y >= blkpos_y && half_y < blkpos_y + BLK_SIZE) begin
             blk_r = 4'hF;
             blk_g = 4'h8;
             blk_b = 4'h0;
