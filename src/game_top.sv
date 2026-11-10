@@ -1,7 +1,11 @@
 `timescale 1ns / 1ps
 
-// game_top: top-level module. Generates the clocks, holds the position logic
-// for the block, and connects drawcon to vga_out.
+// game_top: top-level module. Generates the clocks, holds the game logic for
+// the twins, and connects drawcon to vga_out.
+//
+// The twins share one position and one vertical speed. Left and right walk,
+// up jumps, and gravity pulls them down. They land on a platform if it is under
+// them in EITHER half, so one twin can be left standing on thin air.
 module game_top #(
     // Half-period of the game clock, in cycles of the 5 MHz clock:
     // 5 MHz / (2 * 41667) = 59.9995 Hz. Testbenches override this so that they
@@ -21,22 +25,30 @@ module game_top #(
     output logic       vsync
 );
 
+    import level_pkg::*;
+
     localparam int SCREEN_W = 1280;
     localparam int SCREEN_H = 800;
+    localparam int HALF_H   = SCREEN_H / 2;   // 400: the twins move within one half
     localparam int BORDER   = 10;
     localparam int BLK_SIZE = 32;
 
-    localparam int HALF_H   = SCREEN_H / 2;   // 400: the block moves within one half
-
-    // Allowed range for the block's top-left corner: it must stay inside the border
+    // Horizontal movement: the block's left edge must stay inside the border
     localparam logic [10:0] X_MIN    = BORDER;
     localparam logic [10:0] X_MAX    = SCREEN_W - BORDER - BLK_SIZE;
-    localparam logic [10:0] X_CENTRE = (SCREEN_W - BLK_SIZE) / 2;
     localparam logic [10:0] X_STEP   = 4;
-    localparam logic [9:0]  Y_MIN    = BORDER;
-    localparam logic [9:0]  Y_MAX    = HALF_H - BORDER - BLK_SIZE;   // 358
-    localparam logic [9:0]  Y_CENTRE = (HALF_H - BLK_SIZE) / 2;      // 184
-    localparam logic [9:0]  Y_STEP   = 4;
+
+    // Vertical movement, in pixels inside a half. These are signed ints because
+    // the next position can briefly be above the top of the screen (negative).
+    localparam int FLOOR_Y  = HALF_H - BORDER - BLK_SIZE;   // 358: standing on the floor
+    localparam int CEIL_Y   = BORDER;                       // 10: head touching the top
+    localparam int GRAVITY  = 1;    // added to the falling speed every tick
+    localparam int JUMP_V   = 15;   // upward speed at the start of a jump
+    localparam int MAX_FALL = 12;   // fastest falling speed
+
+    // Where the twins start, and where the centre button puts them back
+    localparam logic [10:0] X_START  = 11'd40;
+    localparam logic [9:0]  Y_START  = FLOOR_Y;
 
     logic clk_buf, pixclk, slowclk;
     logic [3:0] draw_r, draw_g, draw_b;
@@ -64,25 +76,78 @@ module game_top #(
         end
     end
 
-    // Position logic: runs once per game tick, so holding a button moves the
-    // block 4 pixels per tick. A move only happens if it stays within the limits.
-    logic [10:0] blkpos_x = X_CENTRE;
-    logic [9:0]  blkpos_y = Y_CENTRE;
+    // ---------------------------------------------------------------------
+    // Game state: one position and one vertical speed, shared by both twins
+    // ---------------------------------------------------------------------
+    logic [10:0]       blkpos_x  = X_START;
+    logic [9:0]        blkpos_y  = Y_START;
+    logic signed [7:0] vel_y     = 8'sd0;   // pixels per tick, positive = down
+    logic              on_ground = 1'b1;    // standing on the floor or a platform
 
+    // Vertical physics for the next tick, worked out combinationally
+    logic signed [7:0] vy_next;       // speed after gravity or a jump
+    int                y_next;        // position after moving by vy_next
+    logic              landed;        // stopped by the floor or a platform
+    logic              hit_ceiling;   // stopped by the top border
+
+    always_comb begin
+        // 1. Jump if up is pressed while standing, otherwise gravity speeds up the fall
+        if (btn_u && on_ground)
+            vy_next = -JUMP_V;
+        else if (vel_y + GRAVITY > MAX_FALL)
+            vy_next = MAX_FALL;
+        else
+            vy_next = vel_y + GRAVITY;
+
+        // 2. Where the twins would be after moving by that speed
+        y_next      = $signed({1'b0, blkpos_y}) + vy_next;
+        landed      = 1'b0;
+        hit_ceiling = 1'b0;
+
+        // 3. Platforms. While falling, land on a platform if the twins' feet cross
+        //    its top edge this tick. All platforms are checked, in BOTH halves,
+        //    because the twins share one body. The checks run in parallel in
+        //    hardware; the loop just writes them out once for every platform.
+        if (vy_next > 0) begin
+            for (int i = 0; i < NUM_PLAT; i++) begin
+                if (blkpos_x + BLK_SIZE > plat_x0(i) && blkpos_x < plat_x1(i) &&
+                    blkpos_y + BLK_SIZE <= plat_y(i) &&
+                    y_next + BLK_SIZE >= plat_y(i)) begin
+                    y_next = plat_y(i) - BLK_SIZE;
+                    landed = 1'b1;
+                end
+            end
+        end
+
+        // 4. The top border stops a jump, and the floor of the half stops a fall
+        if (y_next < CEIL_Y) begin
+            y_next      = CEIL_Y;
+            hit_ceiling = 1'b1;
+        end
+        if (y_next >= FLOOR_Y) begin
+            y_next = FLOOR_Y;
+            landed = 1'b1;
+        end
+    end
+
+    // Update the game state once per game tick
     always_ff @(posedge gameclk) begin
         if (btn_c) begin
-            blkpos_x <= X_CENTRE;
-            blkpos_y <= Y_CENTRE;
+            blkpos_x  <= X_START;
+            blkpos_y  <= Y_START;
+            vel_y     <= 8'sd0;
+            on_ground <= 1'b1;
         end else begin
+            // Left and right: 4 pixels per tick, only if the move stays inside the border
             if (btn_l && blkpos_x >= X_MIN + X_STEP)
                 blkpos_x <= blkpos_x - X_STEP;
             else if (btn_r && blkpos_x <= X_MAX - X_STEP)
                 blkpos_x <= blkpos_x + X_STEP;
 
-            if (btn_u && blkpos_y >= Y_MIN + Y_STEP)
-                blkpos_y <= blkpos_y - Y_STEP;
-            else if (btn_d && blkpos_y <= Y_MAX - Y_STEP)
-                blkpos_y <= blkpos_y + Y_STEP;
+            // Up and down: the result of the physics above
+            blkpos_y  <= y_next[9:0];
+            vel_y     <= (landed || hit_ceiling) ? 8'sd0 : vy_next;
+            on_ground <= landed;
         end
     end
 

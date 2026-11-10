@@ -116,10 +116,11 @@ struct Rect {
     int x0 = kWidth, y0 = kHeight, x1 = -1, y1 = -1;
 };
 
-// Finds the bounding box of the orange block in the picture
+// Finds the bounding box of the orange block in the picture. Only the top half
+// is searched, so this finds the top twin; the bottom twin is 400 lines lower.
 Rect find_block(const uint32_t* fb) {
     Rect r;
-    for (int y = 0; y < kHeight; y++) {
+    for (int y = 0; y < kHeight / 2; y++) {
         for (int x = 0; x < kWidth; x++) {
             if (fb[y * kWidth + x] == 0xFFFF8800u) {
                 if (x < r.x0) r.x0 = x;
@@ -173,7 +174,7 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     const double seconds = double(SDL_GetPerformanceCounter() - start) / SDL_GetPerformanceFrequency();
     std::printf("speed: %.1f fps (real hardware: 60.0)\n", frames / seconds);
 
-    expect("start", 624, 184);
+    expect("start", 40, 358);
     const uint32_t corner = sim.framebuffer()[0];
     const uint32_t middle = sim.framebuffer()[100 * kWidth + 100];
     std::printf("border %08X, background %08X\n", corner, middle);
@@ -193,15 +194,24 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
         if (!ok) errors++;
     };
     moved(SDLK_RIGHT, "right arrow", 1, 0);
-    moved(SDLK_DOWN, "down arrow", 0, 1);
     moved(SDLK_LEFT, "left arrow", -1, 0);
-    moved(SDLK_UP, "up arrow", 0, -1);
 
     hold(SDLK_SPACE, 2);
-    expect("spacebar", 624, 184);
+    expect("spacebar", 40, 358);
+
+    // Up jumps: a few frames later the twins are well above the floor...
+    hold(SDLK_UP, 2);
+    const Rect jumping = find_block(sim.framebuffer());
+    const bool in_air = jumping.y0 < 340;
+    std::printf("%-12s block at y=%d, floor is y=358 %s\n", "jump", jumping.y0, in_air ? "ok" : "FAIL");
+    if (!in_air) errors++;
+
+    // ...and gravity brings them back down onto the floor
+    advance(60);
+    expect("landed", 40, 358);
 
     hold(SDLK_LEFT, 180);
-    expect("left limit", 12, 184);
+    expect("left limit", 12, 358);
 
     std::printf(errors == 0 ? "selftest: PASS\n" : "selftest: FAIL\n");
     return errors == 0 ? 0 : 1;

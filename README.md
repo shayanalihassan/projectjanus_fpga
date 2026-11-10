@@ -2,7 +2,7 @@
 
 A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the class project for CS256 (Computer Architecture). It is a simplified remake of an earlier game of mine, *Project Janus*, and recreates the idea behind the Nintendo DS game *Chronos Twins*: one player who exists in two points in time at once. See [the game concept](#game-concept).
 
-**Current stage: VGA output and one movable block.** The design drives a 1280×800 @ 60 Hz VGA signal and draws a white border, a navy background and an orange 32×32 block. You move the block with the directional buttons, and it cannot touch the border. The centre button returns it to the middle of the screen. The game itself, described below, has not been started.
+**Current stage: split screen, platforms and gravity.** The design drives a 1280×800 @ 60 Hz VGA signal split into two 1280×400 halves. A twin (an orange 32×32 block) appears at the same spot in each half. Left and right walk, up jumps, and gravity pulls the twins down. Each half has its own grey platforms, and the twins land on a platform in **either** half, so one twin can stand on thin air. The centre button returns them to the start. Walls, enemies, projectiles and sprites come later.
 
 | Check | Status |
 | --- | --- |
@@ -63,19 +63,19 @@ These follow from the mechanic, and should guide the design:
 
 The owner has yet to decide:
 
-- **Controls:** the board has five buttons (up, down, left, right, centre). Which one jumps and which fires?
+- **Controls:** up jumps, left and right walk, centre restarts. Which button fires is still open (down is free).
 - **Projectiles:** do both twins fire? Does a projectile only affect enemies in its own half?
 - **Enemies:** does an enemy exist in only one half, and can only the twin in that half collide with it?
 - **Health:** is it shared? How is it shown, for example on screen, or using the board's LEDs or 7-segment display? And what happens when it runs out?
 - **Levels:** one screen per level, or scrolling? What counts as finishing a level?
-- **Movement:** gravity, jump height, and movement speed.
+- **Movement:** first values in `game_top.sv`: walking 4 px per tick, jump speed 15 (about 120 px high), gravity 1 px per tick², falling speed capped at 12. Platforms are one-way: the twins jump up through them and land on top. Still to tune by playing.
 - **Graphics:** which sprites to use, and where they come from.
 
 ### How the game covers the demo marking scheme
 
 | Group Demo criterion (marks) | How the game covers it |
 | --- | --- |
-| User control of a moving object, respecting screen boundaries (2.5) | Done for the block; the twins will replace it |
+| User control of a moving object, respecting screen boundaries (2.5) | Done: the twins walk, jump and fall, and stay inside the border |
 | A map or multiple objects, and interactions between them such as collisions (2.5) | Platforms and walls, enemies, projectiles, and the twin collision rule |
 | Extra features using other board inputs and outputs (2) | Not decided. Showing health on the LEDs or 7-segment display is one option |
 | Use of sprites from a memory block (2) | The next stage: see `classproject/sprites/README.md` in the course material |
@@ -93,9 +93,8 @@ The owner has yet to decide:
 | Work | By |
 | --- | --- |
 | VGA output, drawing logic, moving block, testbenches, interactive simulator, this README | shayanalihassan, with Claude Code (an AI coding assistant) |
+| Split screen with twins; platforms, gravity, jumping and the shared landing rule; updated tests | YousefAlkhunaizi123, with Claude (an AI assistant) |
 
-## updates
-| Split screen into two halves with twin blocks, updated testbenches | <your yousefalkhunaizi123> |
 ## Repository layout
 
 ```
@@ -103,7 +102,8 @@ projectjanus_fpga/
 ├── src/                     Design sources (these go on the FPGA)
 │   ├── game_top.sv          Top level: clocks, position logic, wiring
 │   ├── vga_out.sv           Sync pulses, current pixel coordinates, blanking
-│   └── drawcon.sv           Decides the colour of each pixel
+│   ├── drawcon.sv           Decides the colour of each pixel
+│   └── level_pkg.sv         Platform layout, shared by drawcon and game_top
 ├── sim/                     Testbenches for Vivado
 │   ├── vga_out_tb.sv        Checks all VGA timing, cycle by cycle
 │   ├── drawcon_tb.sv        Checks every pixel for several block positions
@@ -233,7 +233,7 @@ Menu names can differ slightly between Vivado versions. Vivado only runs on Wind
 ### 2. Add the design sources
 
 1. **File → Add Sources… → Add or create design sources → Add Files**.
-2. Select the three files in `src/`.
+2. Select the four files in `src/`.
 3. **Untick "Copy sources into project"**, so that edits go to the files Git tracks. **Finish**.
 
 `game_top` will show missing modules (`clk_wiz_0`, `clk_wiz_1`) until the next step.
@@ -353,7 +353,7 @@ You can run every testbench on any computer, including a Mac, using [Icarus Veri
 ```bash
 brew install icarus-verilog
 sim/standalone/run_sims.sh                 # all testbenches, plus frames saved as PNGs in sim/standalone/out/
-python3 sim/standalone/mutation_test.py    # injects 29 bugs and checks each is caught
+python3 sim/standalone/mutation_test.py    # injects 36 bugs and checks each is caught
 ```
 
 These use simple stand-ins for the Clocking Wizards (`sim/standalone/ip_stubs.sv`), so they test the logic and not the real clocks. They do not replace running the design in Vivado and on the board.
