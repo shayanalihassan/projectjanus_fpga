@@ -6,6 +6,10 @@
 // The twins share one position and one vertical speed. Left and right walk,
 // up jumps, and gravity pulls them down. They land on a platform if it is under
 // them in EITHER half, so one twin can be left standing on thin air.
+//
+// The level is three screens wide. A camera follows the twins: it scrolls so
+// that they stay between screen x CAM_LEFT and CAM_RIGHT, until it reaches
+// either end of the level.
 module game_top #(
     // Half-period of the game clock, in cycles of the 5 MHz clock:
     // 5 MHz / (2 * 41667) = 59.9995 Hz. Testbenches override this so that they
@@ -33,10 +37,16 @@ module game_top #(
     localparam int BORDER   = 10;
     localparam int BLK_SIZE = 32;
 
-    // Horizontal movement: the block's left edge must stay inside the border
-    localparam logic [10:0] X_MIN    = BORDER;
-    localparam logic [10:0] X_MAX    = SCREEN_W - BORDER - BLK_SIZE;
-    localparam logic [10:0] X_STEP   = 4;
+    // Horizontal movement, in level positions: the block's left edge must stay
+    // inside the white frame at both ends of the level
+    localparam logic [11:0] X_MIN    = BORDER;
+    localparam logic [11:0] X_MAX    = LEVEL_W - BORDER - BLK_SIZE;   // 3798
+    localparam logic [11:0] X_STEP   = 4;
+
+    // Camera: the level position shown at the left edge of the screen
+    localparam int CAM_MAX   = LEVEL_W - SCREEN_W;   // 2560: showing the end of the level
+    localparam int CAM_LEFT  = 400;   // the camera scrolls to keep the twins between
+    localparam int CAM_RIGHT = 848;   // these two screen x positions
 
     // Vertical movement, in pixels inside a half. These are signed ints because
     // the next position can briefly be above the top of the screen (negative).
@@ -47,7 +57,7 @@ module game_top #(
     localparam int MAX_FALL = 12;   // fastest falling speed
 
     // Where the twins start, and where the centre button puts them back
-    localparam logic [10:0] X_START  = 11'd40;
+    localparam logic [11:0] X_START  = 12'd40;
     localparam logic [9:0]  Y_START  = FLOOR_Y;
 
     logic clk_buf, pixclk, slowclk;
@@ -79,10 +89,33 @@ module game_top #(
     // ---------------------------------------------------------------------
     // Game state: one position and one vertical speed, shared by both twins
     // ---------------------------------------------------------------------
-    logic [10:0]       blkpos_x  = X_START;
+    logic [11:0]       blkpos_x  = X_START;   // position in the level
     logic [9:0]        blkpos_y  = Y_START;
     logic signed [7:0] vel_y     = 8'sd0;   // pixels per tick, positive = down
     logic              on_ground = 1'b1;    // standing on the floor or a platform
+    logic [11:0]       cam_x     = 12'd0;   // level position at the left of the screen
+
+    // Walking and the camera for the next tick, worked out combinationally
+    int x_next;     // position after walking
+    int cam_next;   // camera after following the twins
+
+    always_comb begin
+        // Left and right: 4 pixels per tick, only if the move stays inside the level
+        x_next = blkpos_x;
+        if (btn_l && blkpos_x >= X_MIN + X_STEP)
+            x_next = blkpos_x - X_STEP;
+        else if (btn_r && blkpos_x <= X_MAX - X_STEP)
+            x_next = blkpos_x + X_STEP;
+
+        // The camera follows: if the twins would be right of CAM_RIGHT or left of
+        // CAM_LEFT on the screen, it moves by the same amount, so the picture
+        // scrolls smoothly at walking speed. It stops at the ends of the level.
+        cam_next = cam_x;
+        if (x_next - cam_next > CAM_RIGHT) cam_next = x_next - CAM_RIGHT;
+        if (x_next - cam_next < CAM_LEFT)  cam_next = x_next - CAM_LEFT;
+        if (cam_next < 0)                  cam_next = 0;
+        if (cam_next > CAM_MAX)            cam_next = CAM_MAX;
+    end
 
     // Vertical physics for the next tick, worked out combinationally
     logic signed [7:0] vy_next;       // speed after gravity or a jump
@@ -105,12 +138,13 @@ module game_top #(
         hit_ceiling = 1'b0;
 
         // 3. Platforms. While falling, land on a platform if the twins' feet cross
-        //    its top edge this tick. All platforms are checked, in BOTH halves,
-        //    because the twins share one body. The checks run in parallel in
-        //    hardware; the loop just writes them out once for every platform.
+        //    its top edge this tick, using the position after walking. All
+        //    platforms are checked, in BOTH halves, because the twins share one
+        //    body. The checks run in parallel in hardware; the loop just writes
+        //    them out once for every platform.
         if (vy_next > 0) begin
             for (int i = 0; i < NUM_PLAT; i++) begin
-                if (blkpos_x + BLK_SIZE > plat_x0(i) && blkpos_x < plat_x1(i) &&
+                if (x_next + BLK_SIZE > plat_x0(i) && x_next < plat_x1(i) &&
                     blkpos_y + BLK_SIZE <= plat_y(i) &&
                     y_next + BLK_SIZE >= plat_y(i)) begin
                     y_next = plat_y(i) - BLK_SIZE;
@@ -137,14 +171,11 @@ module game_top #(
             blkpos_y  <= Y_START;
             vel_y     <= 8'sd0;
             on_ground <= 1'b1;
+            cam_x     <= 12'd0;
         end else begin
-            // Left and right: 4 pixels per tick, only if the move stays inside the border
-            if (btn_l && blkpos_x >= X_MIN + X_STEP)
-                blkpos_x <= blkpos_x - X_STEP;
-            else if (btn_r && blkpos_x <= X_MAX - X_STEP)
-                blkpos_x <= blkpos_x + X_STEP;
-
-            // Up and down: the result of the physics above
+            // Everything below was worked out by the combinational blocks above
+            blkpos_x  <= x_next[11:0];
+            cam_x     <= cam_next[11:0];
             blkpos_y  <= y_next[9:0];
             vel_y     <= (landed || hit_ceiling) ? 8'sd0 : vy_next;
             on_ground <= landed;
@@ -157,6 +188,7 @@ module game_top #(
     ) u_drawcon (
         .blkpos_x(blkpos_x),
         .blkpos_y(blkpos_y),
+        .cam_x(cam_x),
         .draw_x(curr_x),
         .draw_y(curr_y),
         .r(draw_r),

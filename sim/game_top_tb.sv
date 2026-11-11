@@ -59,6 +59,13 @@ module game_top_tb;
         end
     endtask
 
+    task automatic check_cam(input int c, input string what);
+        if (uut.cam_x !== c) begin
+            errors++;
+            $display("FAIL %s: camera at %0d, expected %0d", what, uut.cam_x, c);
+        end
+    endtask
+
     // Waits for the scan to reach pixel (x,y) and checks the colour at the outputs
     task automatic check_pixel(input int x, input int y, input logic [11:0] expected,
                                input string what);
@@ -105,8 +112,8 @@ module game_top_tb;
         check_pos(20, 343, "jump, first tick");
         if (uut.on_ground !== 1'b0) fail("still on the ground after jumping");
 
-        
-        // press() waits one extra tick before pressing, so this is two ticks: -14 then -13
+        // Pressing up again in mid-air must not jump a second time. press() waits
+        // one extra tick before pressing, so this is two ticks: -14 then -13.
         press(UP, 1);
         check_pos(20, 316, "no jump in mid-air");
 
@@ -133,15 +140,26 @@ module game_top_tb;
         repeat (30) @(negedge uut.gameclk);
         check_pos(520, 358, "fell off platform 0");
 
-        // Walking along the floor reaches both side limits, 2 pixels from the border
-        press(RIGHT, 400); check_pos(1236, 358, "right limit");
-        press(LEFT, 400);  check_pos(12, 358, "left limit");
+        // So far the twins stayed left of screen x 848, so the camera has not moved
+        check_cam(0, "camera at the start");
+
+        // Walking past screen x 848 scrolls the camera at the same speed
+        press(RIGHT, 120); check_pos(1000, 358, "walked to x 1000");
+        check_cam(1000 - 848, "camera following");
+
+        // Walking along the floor reaches both ends of the level, 2 pixels from
+        // the frame. The camera stops at the ends of the level.
+        press(RIGHT, 900);  check_pos(3796, 358, "right limit");
+        check_cam(2560, "camera at the right end");
+        press(LEFT, 1000);  check_pos(12, 358, "left limit");
+        check_cam(0, "camera back at the left end");
 
         // Centre button returns to the start, even with a direction held
         press(CENTRE | RIGHT, 1); check_pos(40, 358, "centre button");
 
         // Pixels reaching the outputs, in raster order within one frame
         check_pixel(5, 5, 12'hFFF, "border");
+        check_pixel(32, 32, 12'h348, "background dot");
         check_pixel(100, 100, 12'h125, "background");
         check_pixel(640, 205, 12'h125, "no platform 1 in the top half");
         check_pixel(380, 285, 12'hAAA, "platform 0 in the top half");

@@ -2,7 +2,7 @@
 
 A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the class project for CS256 (Computer Architecture). It is a simplified remake of an earlier game of mine, *Project Janus*, and recreates the idea behind the Nintendo DS game *Chronos Twins*: one player who exists in two points in time at once. See [the game concept](#game-concept).
 
-**Current stage: split screen, platforms and gravity.** The design drives a 1280×800 @ 60 Hz VGA signal split into two 1280×400 halves. A twin (an orange 32×32 block) appears at the same spot in each half. Left and right walk, up jumps, and gravity pulls the twins down. Each half has its own grey platforms, and the twins land on a platform in **either** half, so one twin can stand on thin air. The centre button returns them to the start. Walls, enemies, projectiles and sprites come later.
+**Current stage: split screen, platforms, gravity and scrolling.** The design drives a 1280×800 @ 60 Hz VGA signal split into two 1280×400 halves. A twin (an orange 32×32 block) appears at the same spot in each half. Left and right walk, up jumps, and gravity pulls the twins down. The level is three screens wide (3840 pixels) with 12 grey platforms alternating between the halves, and the twins land on a platform in **either** half, so one twin can stand on thin air. A camera scrolls the level smoothly to keep the twins between screen x 400 and 848; the white frame stays fixed while the level slides behind it. The centre button returns them to the start. Walls, enemies, projectiles and sprites come later.
 
 | Check | Status |
 | --- | --- |
@@ -93,7 +93,7 @@ The owner has yet to decide:
 | Work | By |
 | --- | --- |
 | VGA output, drawing logic, moving block, testbenches, interactive simulator, this README | shayanalihassan, with Claude Code (an AI coding assistant) |
-| Split screen with twins; platforms, gravity, jumping and the shared landing rule; updated tests | YousefAlkhunaizi123, with Claude (an AI assistant) |
+| Split screen with twins; platforms, gravity, jumping and the shared landing rule; three-screen level with a scrolling camera; updated tests | YousefAlkhunaizi123, with Claude (an AI assistant) |
 
 ## Repository layout
 
@@ -103,7 +103,7 @@ projectjanus_fpga/
 │   ├── game_top.sv          Top level: clocks, position logic, wiring
 │   ├── vga_out.sv           Sync pulses, current pixel coordinates, blanking
 │   ├── drawcon.sv           Decides the colour of each pixel
-│   └── level_pkg.sv         Platform layout, shared by drawcon and game_top
+│   └── level_pkg.sv         Level width and platform layout, shared by drawcon and game_top
 ├── sim/                     Testbenches for Vivado
 │   ├── vga_out_tb.sv        Checks all VGA timing, cycle by cycle
 │   ├── drawcon_tb.sv        Checks every pixel for several block positions
@@ -353,7 +353,7 @@ You can run every testbench on any computer, including a Mac, using [Icarus Veri
 ```bash
 brew install icarus-verilog
 sim/standalone/run_sims.sh                 # all testbenches, plus frames saved as PNGs in sim/standalone/out/
-python3 sim/standalone/mutation_test.py    # injects 36 bugs and checks each is caught
+python3 sim/standalone/mutation_test.py    # injects 44 bugs and checks each is caught
 ```
 
 These use simple stand-ins for the Clocking Wizards (`sim/standalone/ip_stubs.sv`), so they test the logic and not the real clocks. They do not replace running the design in Vivado and on the board.
