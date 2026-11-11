@@ -39,7 +39,7 @@ MUTANTS = [
     ("game_top", "divider off", "tick_count == TICK_DIVIDE - 1", "tick_count == TICK_DIVIDE"),
     ("drawcon", "platforms invisible", "plat_r = 4'hA;", "plat_r = 4'h0;"),
     ("drawcon", "platforms in both halves", "(plat_half(i) == 1) == in_bottom &&", "1'b1 &&"),
-    ("drawcon", "platform layer skipped", "end else if (plat_r != 4'h0", "end else if (1'b0"),
+    ("drawcon", "platform layer skipped", "end else if (plat_r != 4'h0 || plat_g != 4'h0 || plat_b != 4'h0) begin", "end else if (1'b0) begin"),
     ("game_top", "wrong start", "X_START  = 12'd40", "X_START  = 12'd44"),
     ("game_top", "no gravity", "vy_next = vel_y + GRAVITY;", "vy_next = vel_y;"),
     ("game_top", "jump in mid-air", "if (btn_u && on_ground)", "if (btn_u)"),
@@ -56,6 +56,13 @@ MUTANTS = [
     ("game_top", "camera lags", "CAM_RIGHT = 848", "CAM_RIGHT = 852"),
     ("game_top", "camera runs off the end", "if (cam_next > CAM_MAX)            cam_next = CAM_MAX;", ""),
     ("game_top", "platform hitbox shifted", "if (x_next + BLK_SIZE > plat_x0(i) && x_next < plat_x1(i) &&", "if (blkpos_x + BLK_SIZE > plat_x0(i) + 200 && blkpos_x < plat_x1(i) &&"),
+    ("drawcon", "walls invisible", "wall_r = 4'h8;", "wall_r = 4'h0;"),
+    ("drawcon", "walls in both halves", "(wall_half(i) == 1) == in_bottom &&", "1'b1 &&"),
+    ("drawcon", "walls float", "half_y >= wall_y(i)) begin", "half_y >= wall_y(i) && half_y < wall_y(i) + 16) begin"),
+    ("game_top", "walls do not block", "blkpos_y + BLK_SIZE > wall_y(i)) begin", "1'b0) begin"),
+    ("game_top", "wall stops one pixel early", "x_next = wall_x0(i) - BLK_SIZE;", "x_next = wall_x0(i) - BLK_SIZE - 1;"),
+    ("game_top", "wall pushes the wrong way", "x_next = wall_x1(i);", "x_next = wall_x0(i) - BLK_SIZE;"),
+    ("game_top", "cannot stand on walls", "y_next = wall_y(i) - BLK_SIZE;", "y_next = y_next;"),
     ("game_top", "VGA on slow clock", ".clk(pixclk)", ".clk(slowclk)"),
 ]
 

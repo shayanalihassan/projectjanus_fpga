@@ -45,12 +45,22 @@ module drawcon_tb;
         return 0;
     endfunction
 
+    // Walls: 24 wide, from their top down to the floor. Wall 0 is in the bottom
+    // half at x 760, wall 1 in the top half at 1800, wall 2 in the bottom at 2840.
+    function automatic bit wall_at(input int wx, input int y, input int hy);
+        if (y >= 400)
+            return (wx >= 760 && wx < 784 && hy >= 220) || (wx >= 2840 && wx < 2864 && hy >= 200);
+        else
+            return (wx >= 1800 && wx < 1824 && hy >= 240);
+    endfunction
+
     task automatic sweep(input int bx, input int by, input int cam);
         int blk_pixels = 0;
         int plat_pixels = 0;
+        int wall_pixels = 0;
         int dot_pixels = 0;
         int hy, wx;
-        bit in_blk, in_frame, in_plat, in_dot;
+        bit in_blk, in_frame, in_wall, in_plat, in_dot;
         logic [11:0] expected;
 
         blkpos_x = bx;
@@ -65,6 +75,7 @@ module drawcon_tb;
                 wx = x + cam;
                 in_blk   = (wx >= bx && wx < bx + 32 && hy >= by && hy < by + 32);
                 in_frame = (x < 10 || x >= 1270 || hy < 10 || hy >= 390);
+                in_wall  = wall_at(wx, y, hy);
                 in_plat  = platform_at(wx, y, hy);
                 in_dot   = (wx % 64 == 32 || wx % 64 == 33) && (hy % 64 == 32 || hy % 64 == 33);
                 if (in_blk) begin
@@ -72,6 +83,9 @@ module drawcon_tb;
                     blk_pixels++;
                 end else if (in_frame) begin
                     expected = 12'hFFF;
+                end else if (in_wall) begin
+                    expected = 12'h852;
+                    wall_pixels++;
                 end else if (in_plat) begin
                     expected = 12'hAAA;
                     plat_pixels++;
@@ -93,8 +107,8 @@ module drawcon_tb;
             errors++;
             $display("FAIL block (%0d,%0d) camera %0d: %0d block pixels", bx, by, cam, blk_pixels);
         end
-        $display("drawcon_tb: block (%0d,%0d) camera %0d: %0d block, %0d platform, %0d dot pixels",
-                 bx, by, cam, blk_pixels, plat_pixels, dot_pixels);
+        $display("drawcon_tb: block (%0d,%0d) camera %0d: %0d block, %0d wall, %0d platform, %0d dot pixels",
+                 bx, by, cam, blk_pixels, wall_pixels, plat_pixels, dot_pixels);
     endtask
 
     initial begin
@@ -102,6 +116,7 @@ module drawcon_tb;
         sweep(360, 248, 0);      // standing on platform 0
         sweep(600, 190, 0);      // overlapping platform 1: the block must win
         sweep(0, 0, 0);          // overlapping the frame: the block must win
+        sweep(760, 188, 0);      // standing on wall 0
         sweep(1500, 100, 1000);  // camera part-way along the level
         sweep(3796, 358, 2560);  // right end of the level
 

@@ -6,7 +6,7 @@
 // The screen is split into a top half and a bottom half, 1280 x 400 each. The
 // twins share one position (blkpos_x, blkpos_y): x is a position in the level,
 // y is measured inside a half, so the same block is drawn in both halves. Each
-// half has its own platforms, taken from level_pkg.
+// half has its own platforms and walls, taken from level_pkg.
 //
 // The level is wider than the screen. cam_x is the level position shown at the
 // left edge of the screen, so the pixel at screen x draw_x shows level position
@@ -45,6 +45,7 @@ module drawcon #(
 
     logic [3:0] bg_r, bg_g, bg_b;
     logic [3:0] plat_r, plat_g, plat_b;
+    logic [3:0] wall_r, wall_g, wall_b;
     logic [3:0] blk_r, blk_g, blk_b;
 
     // The white frame within BORDER pixels of the edge of each half. It is fixed
@@ -55,8 +56,10 @@ module drawcon #(
 
     // Background: navy with a small dot every 64 pixels. The dots belong to the
     // level, so they scroll and show that the camera is moving.
+     logic on_dot;
+    assign on_dot = (world_x[5:1] == 5'd16) && (half_y[5:1] == 5'd16);
     always_comb begin
-        if (world_x[5:1] == 5'd16 && half_y[5:1] == 5'd16) begin
+        if (on_dot) begin
             bg_r = 4'h3;
             bg_g = 4'h4;
             bg_b = 4'h8;
@@ -84,6 +87,23 @@ module drawcon #(
         end
     end
 
+    // Walls: brown, from the top of each wall down to the floor of its half
+    // (the frame covers the bottom of it). Each one is drawn only in its own half.
+    always_comb begin
+        wall_r = 4'h0;
+        wall_g = 4'h0;
+        wall_b = 4'h0;
+        for (int i = 0; i < NUM_WALL; i++) begin
+            if ((wall_half(i) == 1) == in_bottom &&
+                world_x >= wall_x0(i) && world_x < wall_x1(i) &&
+                half_y >= wall_y(i)) begin
+                wall_r = 4'h8;
+                wall_g = 4'h5;
+                wall_b = 4'h2;
+            end
+        end
+    end
+
     // Twins: orange block with its top-left corner at (blkpos_x, blkpos_y) in
     // each half. The upper limits are exclusive so the block is exactly BLK_SIZE
     // pixels wide.
@@ -100,8 +120,8 @@ module drawcon #(
         end
     end
 
-    // Layers, front to back: twins, the frame, platforms, then the background.
-    // The frame is in front of the platforms so they slide in and out behind it.
+    // Layers, front to back: twins, the frame, walls, platforms, then the
+    // background. The frame is in front so the level slides in and out behind it.
     // A colour of 0 means "nothing here", so the next layer shows through.
     always_comb begin
         if (blk_r != 4'h0 || blk_g != 4'h0 || blk_b != 4'h0) begin
@@ -112,6 +132,10 @@ module drawcon #(
             r = 4'hF;
             g = 4'hF;
             b = 4'hF;
+        end else if (wall_r != 4'h0 || wall_g != 4'h0 || wall_b != 4'h0) begin
+            r = wall_r;
+            g = wall_g;
+            b = wall_b;
         end else if (plat_r != 4'h0 || plat_g != 4'h0 || plat_b != 4'h0) begin
             r = plat_r;
             g = plat_g;

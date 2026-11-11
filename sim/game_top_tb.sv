@@ -59,6 +59,23 @@ module game_top_tb;
         end
     endtask
 
+    // Moves the twins straight to a position, at rest in mid-air, so a test can
+    // start beyond a wall. Only the testbench does this; the game cannot.
+    task teleport(input int x, input int y, input int cam);
+        @(negedge uut.gameclk);
+        force uut.blkpos_x  = x;
+        force uut.blkpos_y  = y;
+        force uut.cam_x     = cam;
+        force uut.vel_y     = 0;
+        force uut.on_ground = 1'b0;
+        #1;
+        release uut.blkpos_x;
+        release uut.blkpos_y;
+        release uut.cam_x;
+        release uut.vel_y;
+        release uut.on_ground;
+    endtask
+
     task automatic check_cam(input int c, input string what);
         if (uut.cam_x !== c) begin
             errors++;
@@ -143,16 +160,39 @@ module game_top_tb;
         // So far the twins stayed left of screen x 848, so the camera has not moved
         check_cam(0, "camera at the start");
 
-        // Walking past screen x 848 scrolls the camera at the same speed
-        press(RIGHT, 120); check_pos(1000, 358, "walked to x 1000");
+        // Wall 0 (bottom half, x 760-783) stops the twins on the floor of BOTH
+        // halves: they stop right against it, at 760 - 32 = 728
+        press(RIGHT, 120); check_pos(728, 358, "stopped by wall 0");
+
+        // Past wall 0: walking past screen x 848 scrolls the camera at walking speed
+        teleport(900, 358, 52);
+        press(RIGHT, 25); check_pos(1000, 358, "walked to x 1000");
         check_cam(1000 - 848, "camera following");
 
-        // Walking along the floor reaches both ends of the level, 2 pixels from
-        // the frame. The camera stops at the ends of the level.
-        press(RIGHT, 900);  check_pos(3796, 358, "right limit");
+        // Wall 1 is in the TOP half, and stops the twins just the same
+        press(RIGHT, 250); check_pos(1768, 358, "stopped by wall 1");
+        check_cam(1768 - 848, "camera at wall 1");
+
+        // The right end of the level, 2 pixels from the frame. The camera stops
+        // at the end of the level.
+        teleport(3700, 358, 2560);
+        press(RIGHT, 100); check_pos(3796, 358, "right limit");
         check_cam(2560, "camera at the right end");
-        press(LEFT, 1000);  check_pos(12, 358, "left limit");
+
+        // Walking left, wall 2 (bottom half, x 2840-2863) stops the twins at its
+        // right side, and the camera follows them left
+        press(LEFT, 300); check_pos(2864, 358, "stopped by wall 2 from the right");
+        check_cam(2864 - 400, "camera following left");
+
+        // The left end of the level
+        teleport(600, 358, 0);
+        press(LEFT, 200); check_pos(12, 358, "left limit");
         check_cam(0, "camera back at the left end");
+
+        // Dropped from above, the twins land on top of wall 0 (top edge 220)
+        teleport(760, 100, 0);
+        repeat (40) @(negedge uut.gameclk);
+        check_pos(760, 188, "standing on wall 0");
 
         // Centre button returns to the start, even with a direction held
         press(CENTRE | RIGHT, 1); check_pos(40, 358, "centre button");
@@ -163,10 +203,12 @@ module game_top_tb;
         check_pixel(100, 100, 12'h125, "background");
         check_pixel(640, 205, 12'h125, "no platform 1 in the top half");
         check_pixel(380, 285, 12'hAAA, "platform 0 in the top half");
+        check_pixel(770, 300, 12'h125, "no wall 0 in the top half");
         check_pixel(50, 370, 12'hF80, "top twin");
         check_pixel(640, 400, 12'hFFF, "divider");
         check_pixel(640, 605, 12'hAAA, "platform 1 in the bottom half");
         check_pixel(380, 685, 12'h125, "no platform 0 in the bottom half");
+        check_pixel(770, 700, 12'h852, "wall 0 in the bottom half");
         check_pixel(50, 770, 12'hF80, "bottom twin");
 
         // Blanking is applied at the top level too

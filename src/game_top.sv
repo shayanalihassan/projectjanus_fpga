@@ -7,6 +7,8 @@
 // up jumps, and gravity pulls them down. They land on a platform if it is under
 // them in EITHER half, so one twin can be left standing on thin air.
 //
+// Walls stop the twins: if a wall in EITHER half is in the way, both stop.
+//
 // The level is three screens wide. A camera follows the twins: it scrolls so
 // that they stay between screen x CAM_LEFT and CAM_RIGHT, until it reaches
 // either end of the level.
@@ -107,6 +109,19 @@ module game_top #(
         else if (btn_r && blkpos_x <= X_MAX - X_STEP)
             x_next = blkpos_x + X_STEP;
 
+        // Walls: if the step would take the twins into a wall that reaches up to
+        // their height, they stop right against it instead. Walls in both halves
+        // count, because the twins share one body.
+        for (int i = 0; i < NUM_WALL; i++) begin
+            if (x_next + BLK_SIZE > wall_x0(i) && x_next < wall_x1(i) &&
+                blkpos_y + BLK_SIZE > wall_y(i)) begin
+                if (x_next > blkpos_x)
+                    x_next = wall_x0(i) - BLK_SIZE;   // walking right: stop at its left side
+                else
+                    x_next = wall_x1(i);              // walking left: stop at its right side
+            end
+        end
+
         // The camera follows: if the twins would be right of CAM_RIGHT or left of
         // CAM_LEFT on the screen, it moves by the same amount, so the picture
         // scrolls smoothly at walking speed. It stops at the ends of the level.
@@ -120,7 +135,7 @@ module game_top #(
     // Vertical physics for the next tick, worked out combinationally
     logic signed [7:0] vy_next;       // speed after gravity or a jump
     int                y_next;        // position after moving by vy_next
-    logic              landed;        // stopped by the floor or a platform
+    logic              landed;        // stopped by the floor, a platform or a wall
     logic              hit_ceiling;   // stopped by the top border
 
     always_comb begin
@@ -148,6 +163,15 @@ module game_top #(
                     blkpos_y + BLK_SIZE <= plat_y(i) &&
                     y_next + BLK_SIZE >= plat_y(i)) begin
                     y_next = plat_y(i) - BLK_SIZE;
+                    landed = 1'b1;
+                end
+            end
+            // The top of a wall works the same way as a platform
+            for (int i = 0; i < NUM_WALL; i++) begin
+                if (x_next + BLK_SIZE > wall_x0(i) && x_next < wall_x1(i) &&
+                    blkpos_y + BLK_SIZE <= wall_y(i) &&
+                    y_next + BLK_SIZE >= wall_y(i)) begin
+                    y_next = wall_y(i) - BLK_SIZE;
                     landed = 1'b1;
                 end
             end
