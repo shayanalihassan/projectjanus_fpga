@@ -4,14 +4,18 @@
 // the twins, and connects drawcon to vga_out.
 //
 // The twins share one position and one vertical speed. Left and right walk,
-// up jumps, and gravity pulls them down. They land on a platform if it is under
-// them in EITHER half, so one twin can be left standing on thin air.
+// up jumps, and gravity pulls them down. Platforms and walls are solid from
+// every side, and one in EITHER half stops both twins: so one twin can be left
+// standing on thin air, or bump its head on nothing.
 //
-// Walls stop the twins: if a wall in EITHER half is in the way, both stop.
-//
-// The level is three screens wide. A camera follows the twins: it scrolls so
+// The level is five screens wide. A camera follows the twins: it scrolls so
 // that they stay between screen x CAM_LEFT and CAM_RIGHT, until it reaches
 // either end of the level.
+//
+// The centre button fires a projectile in the direction the twins face, up to
+// NUM_BULLETS at once. The twins share one health bar: touching an enemy in
+// EITHER half costs health, knocks them back and makes them briefly
+// invulnerable. Two hits kill an enemy. Running out of health restarts the level.
 module game_top #(
     // Half-period of the game clock, in cycles of the 5 MHz clock:
     // 5 MHz / (2 * 41667) = 59.9995 Hz. Testbenches override this so that they
@@ -39,14 +43,14 @@ module game_top #(
     localparam int BORDER   = 10;
     localparam int BLK_SIZE = 32;
 
-    // Horizontal movement, in level positions: the block's left edge must stay
-    // inside the white frame at both ends of the level
-    localparam logic [11:0] X_MIN    = BORDER;
-    localparam logic [11:0] X_MAX    = LEVEL_W - BORDER - BLK_SIZE;   // 3798
-    localparam logic [11:0] X_STEP   = 4;
+    // Horizontal movement, in level positions (13 bits, for a level up to 8191
+    // wide): the block's left edge must stay inside the white frame at both ends
+    localparam logic [12:0] X_MIN    = BORDER;
+    localparam logic [12:0] X_MAX    = LEVEL_W - BORDER - BLK_SIZE;   // 6358
+    localparam logic [12:0] X_STEP   = 4;
 
     // Camera: the level position shown at the left edge of the screen
-    localparam int CAM_MAX   = LEVEL_W - SCREEN_W;   // 2560: showing the end of the level
+    localparam int CAM_MAX   = LEVEL_W - SCREEN_W;   // 5120: showing the end of the level
     localparam int CAM_LEFT  = 400;   // the camera scrolls to keep the twins between
     localparam int CAM_RIGHT = 848;   // these two screen x positions
 
@@ -58,9 +62,23 @@ module game_top #(
     localparam int JUMP_V   = 15;   // upward speed at the start of a jump
     localparam int MAX_FALL = 12;   // fastest falling speed
 
-    // Where the twins start, and where the centre button puts them back
-    localparam logic [11:0] X_START  = 12'd40;
+    // Where the twins start, and where they go back to when out of health
+    localparam logic [12:0] X_START  = 13'd40;
     localparam logic [9:0]  Y_START  = FLOOR_Y;
+
+    // Health and enemies
+    localparam int MAX_HEALTH   = 100;
+    localparam int ENEMY_DAMAGE = 20;   // lost each time an enemy is touched
+    localparam int INVUL_TICKS  = 30;   // half a second without further damage
+    localparam int KNOCK_TICKS  = 8;    // knocked back for this many ticks...
+    localparam logic [12:0] KNOCK_STEP = 8;   // ...by this many pixels per tick
+    localparam int KNOCK_HOP    = 6;    // upward speed of the small hop when hit
+
+    // The projectiles
+    localparam int NUM_BULLETS  = 10;    // at most this many in flight at once
+    localparam int BULLET_SIZE  = 8;     // a square, this many pixels across
+    localparam int BULLET_SPEED = 16;    // pixels per tick
+    localparam int BULLET_RANGE = 960;   // disappears after this distance: 3/4 of a screen
 
     logic clk_buf, pixclk, slowclk;
     logic [3:0] draw_r, draw_g, draw_b;
@@ -91,34 +109,86 @@ module game_top #(
     // ---------------------------------------------------------------------
     // Game state: one position and one vertical speed, shared by both twins
     // ---------------------------------------------------------------------
-    logic [11:0]       blkpos_x  = X_START;   // position in the level
+    logic [12:0]       blkpos_x  = X_START;   // position in the level
     logic [9:0]        blkpos_y  = Y_START;
     logic signed [7:0] vel_y     = 8'sd0;   // pixels per tick, positive = down
-    logic              on_ground = 1'b1;    // standing on the floor or a platform
-    logic [11:0]       cam_x     = 12'd0;   // level position at the left of the screen
+    logic              on_ground = 1'b1;    // standing on the floor or a solid
+    logic [12:0]       cam_x     = 13'd0;   // level position at the left of the screen
+    logic              facing_left = 1'b0;  // the last direction walked
+
+    // Health, shared by the twins
+    logic [6:0]        health     = MAX_HEALTH;
+    logic [5:0]        invul      = 6'd0;   // ticks of invulnerability left
+    logic [3:0]        knock      = 4'd0;   // ticks of knockback left
+    logic              knock_left = 1'b0;   // direction of the knockback
+
+    // The projectiles: NUM_BULLETS slots, shared by the twins. Each slot holds
+    // one projectile while bullet_active is set for it.
+    logic                         btn_c_prev    = 1'b0;   // centre button on the last tick
+    logic [NUM_BULLETS-1:0]       bullet_active = '0;
+    logic [NUM_BULLETS-1:0]       bullet_left   = '0;     // flying left
+    logic [NUM_BULLETS-1:0][12:0] bullet_x      = '0;     // position in the level
+    logic [NUM_BULLETS-1:0][9:0]  bullet_y      = '0;     // y inside a half
+    logic [NUM_BULLETS-1:0][9:0]  bullet_dist   = '0;     // distance flown so far
+
+    // Enemies: one bit each. enemy_hit means it has been shot once.
+    logic [NUM_ENEMY-1:0] enemy_alive = '1;
+    logic [NUM_ENEMY-1:0] enemy_hit   = '0;
+
+    // Touching an enemy, worked out combinationally from the current position.
+    // Enemies in BOTH halves count, because the twins share one body.
+    logic touching;    // overlapping a live enemy
+    logic push_left;   // the enemy is to the right, so the knockback goes left
+    logic hit;         // touching while not invulnerable: take damage this tick
+    logic dead;        // this hit uses up the last of the health
+    logic knocking;    // being knocked back this tick
+    logic knock_dir_left;
+
+    always_comb begin
+        touching  = 1'b0;
+        push_left = 1'b0;
+        for (int i = 0; i < NUM_ENEMY; i++) begin
+            if (enemy_alive[i] &&
+                blkpos_x + BLK_SIZE > enemy_x0(i) && blkpos_x < enemy_x1(i) &&
+                blkpos_y + BLK_SIZE > enemy_y(i) && blkpos_y < enemy_y(i) + ENEMY_H) begin
+                touching  = 1'b1;
+                push_left = blkpos_x + BLK_SIZE / 2 < enemy_x0(i) + ENEMY_W / 2;
+            end
+        end
+        hit            = touching && invul == 6'd0;
+        dead           = hit && health <= ENEMY_DAMAGE;
+        knocking       = hit || knock != 4'd0;
+        knock_dir_left = hit ? push_left : knock_left;
+    end
 
     // Walking and the camera for the next tick, worked out combinationally
     int x_next;     // position after walking
     int cam_next;   // camera after following the twins
 
     always_comb begin
-        // Left and right: 4 pixels per tick, only if the move stays inside the level
+        // Left and right: 4 pixels per tick, only if the move stays inside the level.
+        // While knocked back, the knockback replaces walking.
         x_next = blkpos_x;
-        if (btn_l && blkpos_x >= X_MIN + X_STEP)
+        if (knocking) begin
+            if (knock_dir_left && blkpos_x >= X_MIN + KNOCK_STEP)
+                x_next = blkpos_x - KNOCK_STEP;
+            else if (!knock_dir_left && blkpos_x <= X_MAX - KNOCK_STEP)
+                x_next = blkpos_x + KNOCK_STEP;
+        end else if (btn_l && blkpos_x >= X_MIN + X_STEP)
             x_next = blkpos_x - X_STEP;
         else if (btn_r && blkpos_x <= X_MAX - X_STEP)
             x_next = blkpos_x + X_STEP;
 
-        // Walls: if the step would take the twins into a wall that reaches up to
-        // their height, they stop right against it instead. Walls in both halves
-        // count, because the twins share one body.
-        for (int i = 0; i < NUM_WALL; i++) begin
-            if (x_next + BLK_SIZE > wall_x0(i) && x_next < wall_x1(i) &&
-                blkpos_y + BLK_SIZE > wall_y(i)) begin
+        // Platforms and walls from the side: if the step would take the twins
+        // into one that overlaps them vertically, they stop right against it
+        // instead. Solids in both halves count, because the twins share one body.
+        for (int i = 0; i < NUM_SOLID; i++) begin
+            if (x_next + BLK_SIZE > solid_x0(i) && x_next < solid_x1(i) &&
+                blkpos_y + BLK_SIZE > solid_y0(i) && blkpos_y < solid_y1(i)) begin
                 if (x_next > blkpos_x)
-                    x_next = wall_x0(i) - BLK_SIZE;   // walking right: stop at its left side
+                    x_next = solid_x0(i) - BLK_SIZE;   // walking right: stop at its left side
                 else
-                    x_next = wall_x1(i);              // walking left: stop at its right side
+                    x_next = solid_x1(i);              // walking left: stop at its right side
             end
         end
 
@@ -135,12 +205,15 @@ module game_top #(
     // Vertical physics for the next tick, worked out combinationally
     logic signed [7:0] vy_next;       // speed after gravity or a jump
     int                y_next;        // position after moving by vy_next
-    logic              landed;        // stopped by the floor, a platform or a wall
-    logic              hit_ceiling;   // stopped by the top border
+    logic              landed;        // stopped by the floor or the top of a solid
+    logic              hit_ceiling;   // stopped by the top border or the underside of a solid
 
     always_comb begin
-        // 1. Jump if up is pressed while standing, otherwise gravity speeds up the fall
-        if (btn_u && on_ground)
+        // 1. A small hop when hit by an enemy. Otherwise jump if up is pressed while
+        //    standing, and if not, gravity speeds up the fall.
+        if (hit)
+            vy_next = -KNOCK_HOP;
+        else if (btn_u && on_ground)
             vy_next = -JUMP_V;
         else if (vel_y + GRAVITY > MAX_FALL)
             vy_next = MAX_FALL;
@@ -152,27 +225,28 @@ module game_top #(
         landed      = 1'b0;
         hit_ceiling = 1'b0;
 
-        // 3. Platforms. While falling, land on a platform if the twins' feet cross
-        //    its top edge this tick, using the position after walking. All
-        //    platforms are checked, in BOTH halves, because the twins share one
-        //    body. The checks run in parallel in hardware; the loop just writes
-        //    them out once for every platform.
+        // 3. Solids, checked at the position after walking, in BOTH halves.
+        //    Falling: land on one if the twins' feet cross its top edge this tick.
+        //    Rising: stop under one if their head crosses its bottom edge.
+        //    Checking the crossing, not just the end point, means they cannot pass
+        //    through a solid between two ticks. The checks run in parallel in
+        //    hardware; the loops just write them out once for every solid.
         if (vy_next > 0) begin
-            for (int i = 0; i < NUM_PLAT; i++) begin
-                if (x_next + BLK_SIZE > plat_x0(i) && x_next < plat_x1(i) &&
-                    blkpos_y + BLK_SIZE <= plat_y(i) &&
-                    y_next + BLK_SIZE >= plat_y(i)) begin
-                    y_next = plat_y(i) - BLK_SIZE;
+            for (int i = 0; i < NUM_SOLID; i++) begin
+                if (x_next + BLK_SIZE > solid_x0(i) && x_next < solid_x1(i) &&
+                    blkpos_y + BLK_SIZE <= solid_y0(i) &&
+                    y_next + BLK_SIZE >= solid_y0(i)) begin
+                    y_next = solid_y0(i) - BLK_SIZE;
                     landed = 1'b1;
                 end
             end
-            // The top of a wall works the same way as a platform
-            for (int i = 0; i < NUM_WALL; i++) begin
-                if (x_next + BLK_SIZE > wall_x0(i) && x_next < wall_x1(i) &&
-                    blkpos_y + BLK_SIZE <= wall_y(i) &&
-                    y_next + BLK_SIZE >= wall_y(i)) begin
-                    y_next = wall_y(i) - BLK_SIZE;
-                    landed = 1'b1;
+        end else if (vy_next < 0) begin
+            for (int i = 0; i < NUM_SOLID; i++) begin
+                if (x_next + BLK_SIZE > solid_x0(i) && x_next < solid_x1(i) &&
+                    blkpos_y >= solid_y1(i) &&
+                    y_next < solid_y1(i)) begin
+                    y_next      = solid_y1(i);
+                    hit_ceiling = 1'b1;
                 end
             end
         end
@@ -188,31 +262,149 @@ module game_top #(
         end
     end
 
-    // Update the game state once per game tick
-    always_ff @(posedge gameclk) begin
-        if (btn_c) begin
-            blkpos_x  <= X_START;
-            blkpos_y  <= Y_START;
-            vel_y     <= 8'sd0;
-            on_ground <= 1'b1;
-            cam_x     <= 12'd0;
-        end else begin
-            // Everything below was worked out by the combinational blocks above
-            blkpos_x  <= x_next[11:0];
-            cam_x     <= cam_next[11:0];
-            blkpos_y  <= y_next[9:0];
-            vel_y     <= (landed || hit_ceiling) ? 8'sd0 : vy_next;
-            on_ground <= landed;
+    // The projectiles and the facing direction for the next tick, worked out
+    // combinationally. Projectiles fly straight, unaffected by gravity, and are
+    // drawn in both halves, like the twins.
+    logic                   fire;    // the centre button has just been pressed
+    logic                   fired;   // a free slot has taken the new projectile
+    logic                   facing_left_next;
+    logic [NUM_BULLETS-1:0] b_active_next;
+    logic [NUM_BULLETS-1:0] b_left_next;
+    int                     bx_next    [NUM_BULLETS];
+    int                     by_next    [NUM_BULLETS];
+    int                     bdist_next [NUM_BULLETS];
+    logic [NUM_ENEMY-1:0]   shot;    // enemies hit by a projectile this tick
+
+    // Firing needs a fresh press, so holding the button does not fire repeatedly
+    assign fire = btn_c && !btn_c_prev;
+
+    always_comb begin
+        // Left and right turn the twins, even when a wall stops them walking
+        if (btn_l)       facing_left_next = 1'b1;
+        else if (btn_r)  facing_left_next = 1'b0;
+        else             facing_left_next = facing_left;
+
+        fired = 1'b0;
+        shot  = '0;
+        for (int i = 0; i < NUM_BULLETS; i++) begin
+            b_active_next[i] = bullet_active[i];
+            b_left_next[i]   = bullet_left[i];
+            bx_next[i]       = bullet_x[i];
+            by_next[i]       = bullet_y[i];
+            bdist_next[i]    = bullet_dist[i];
+
+            if (bullet_active[i]) begin
+                // 1. A projectile in flight moves on. It disappears after
+                //    BULLET_RANGE pixels, or at either end of the level.
+                bx_next[i]    = bullet_left[i] ? bullet_x[i] - BULLET_SPEED : bullet_x[i] + BULLET_SPEED;
+                bdist_next[i] = bullet_dist[i] + BULLET_SPEED;
+                if (bdist_next[i] >= BULLET_RANGE || bx_next[i] < 0 ||
+                    bx_next[i] + BULLET_SIZE > LEVEL_W)
+                    b_active_next[i] = 1'b0;
+            end else if (fire && !fired) begin
+                // 2. A new projectile goes into the first free slot. It starts just
+                //    in front of the twins at their new position, level with their
+                //    middle, and flies the way they face.
+                fired            = 1'b1;
+                b_active_next[i] = 1'b1;
+                b_left_next[i]   = facing_left_next;
+                bx_next[i]       = facing_left_next ? x_next - BULLET_SIZE : x_next + BLK_SIZE;
+                by_next[i]       = y_next + (BLK_SIZE - BULLET_SIZE) / 2;
+                bdist_next[i]    = 0;
+            end
+
+            // 3. It stops at any platform or wall it overlaps, in EITHER half
+            for (int s = 0; s < NUM_SOLID; s++) begin
+                if (bx_next[i] + BULLET_SIZE > solid_x0(s) && bx_next[i] < solid_x1(s) &&
+                    by_next[i] + BULLET_SIZE > solid_y0(s) && by_next[i] < solid_y1(s))
+                    b_active_next[i] = 1'b0;
+            end
+
+            // 4. Otherwise it stops at the first live enemy it overlaps, in EITHER half
+            for (int e = 0; e < NUM_ENEMY; e++) begin
+                if (b_active_next[i] && enemy_alive[e] &&
+                    bx_next[i] + BULLET_SIZE > enemy_x0(e) && bx_next[i] < enemy_x1(e) &&
+                    by_next[i] + BULLET_SIZE > enemy_y(e) && by_next[i] < enemy_y(e) + ENEMY_H) begin
+                    shot[e]          = 1'b1;
+                    b_active_next[i] = 1'b0;
+                end
+            end
         end
     end
 
+    // Update the game state once per game tick
+    always_ff @(posedge gameclk) begin
+        btn_c_prev <= btn_c;
+        if (dead) begin
+            // Out of health: everything goes back to the start of the level
+            blkpos_x      <= X_START;
+            blkpos_y      <= Y_START;
+            vel_y         <= 8'sd0;
+            on_ground     <= 1'b1;
+            cam_x         <= 13'd0;
+            facing_left   <= 1'b0;
+            health        <= MAX_HEALTH;
+            invul         <= 6'd0;
+            knock         <= 4'd0;
+            knock_left    <= 1'b0;
+            bullet_active <= '0;
+            enemy_alive   <= '1;
+            enemy_hit     <= '0;
+        end else begin
+            // Everything below was worked out by the combinational blocks above
+            blkpos_x  <= x_next[12:0];
+            cam_x     <= cam_next[12:0];
+            blkpos_y  <= y_next[9:0];
+            vel_y     <= (landed || hit_ceiling) ? 8'sd0 : vy_next;
+            on_ground <= landed;
+            facing_left <= facing_left_next;
+
+            // Taking a hit starts the invulnerability and the knockback. The
+            // knockback has already moved the twins once, on this tick.
+            if (hit) begin
+                health     <= health - ENEMY_DAMAGE;
+                invul      <= INVUL_TICKS;
+                knock      <= KNOCK_TICKS - 1;
+                knock_left <= push_left;
+            end else begin
+                if (invul != 6'd0) invul <= invul - 6'd1;
+                if (knock != 4'd0) knock <= knock - 4'd1;
+            end
+
+            bullet_active <= b_active_next;
+            bullet_left   <= b_left_next;
+            for (int i = 0; i < NUM_BULLETS; i++) begin
+                bullet_x[i]    <= bx_next[i];
+                bullet_y[i]    <= by_next[i];
+                bullet_dist[i] <= bdist_next[i];
+            end
+
+            // An enemy's first hit marks it; the second kills it
+            enemy_hit   <= enemy_hit | shot;
+            enemy_alive <= enemy_alive & ~(shot & enemy_hit);
+        end
+    end
+
+    // The twins blink while invulnerable: 4 ticks on, 4 ticks off
+    logic blk_visible;
+    assign blk_visible = (invul == 6'd0) || invul[2];
+
     drawcon #(
         .BORDER(BORDER),
-        .BLK_SIZE(BLK_SIZE)
+        .BLK_SIZE(BLK_SIZE),
+        .NUM_BULLETS(NUM_BULLETS),
+        .BULLET_SIZE(BULLET_SIZE)
     ) u_drawcon (
         .blkpos_x(blkpos_x),
         .blkpos_y(blkpos_y),
+        .blk_visible(blk_visible),
         .cam_x(cam_x),
+        .bullet_active(bullet_active),
+        .bullet_x(bullet_x),
+        .bullet_y(bullet_y),
+        .enemy_alive(enemy_alive),
+        .enemy_hit(enemy_hit),
+        .health(health),
         .draw_x(curr_x),
         .draw_y(curr_y),
         .r(draw_r),

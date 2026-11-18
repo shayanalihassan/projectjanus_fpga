@@ -2,17 +2,17 @@
 
 A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the class project for CS256 (Computer Architecture). It is a simplified remake of an earlier game of mine, *Project Janus*, and recreates the idea behind the Nintendo DS game *Chronos Twins*: one player who exists in two points in time at once. See [the game concept](#game-concept).
 
-**Current stage: a playable level with platforms, walls, gravity and scrolling.** The design drives a 1280×800 @ 60 Hz VGA signal split into two 1280×400 halves. A twin (an orange 32×32 block) appears at the same spot in each half. Left and right walk, up jumps, and gravity pulls the twins down. The level is three screens wide (3840 pixels), with 12 grey platforms that alternate between the halves and 3 brown walls. The twins land on a platform or wall in **either** half, so one twin can stand on thin air, and a wall in either half stops both. A camera scrolls the level smoothly to keep the twins near the middle of the screen; the white frame stays fixed while the level slides behind it. The centre button returns them to the start. Enemies, projectiles and sprites come next.
+**Current stage: a full level with platforming, enemies and combat.** The design drives a 1280×800 @ 60 Hz VGA signal split into two 1280×400 halves. A twin (an orange 32×32 block) appears at the same spot in each half. Left and right walk, up jumps, and gravity pulls the twins down. The level is five screens wide (6400 pixels) and split into five regions: a facility, a crater, a large building, a staircase and an arena. It has 34 platforms (grey) and walls (brown), each in the top half, the bottom half or both, and 17 enemies (red). Platforms and walls are solid from every side, and one in **either** half stops both twins, so one twin can stand on thin air or bump its head on nothing. A camera scrolls the level smoothly; the white frame stays fixed while the level slides behind it. The centre button fires a yellow projectile in the direction the twins face, up to 10 at once; they stop at platforms, walls and enemies. Touching an enemy costs 20 of the twins' 100 health, shown in a bar in the top-left corner of the bottom half, and knocks them back. Two hits kill an enemy. Running out of health restarts the level. Sprites come next.
 
 | Check | Status |
 | --- | --- |
-| All testbenches pass in Icarus Verilog and Verilator | Done for the current stage |
-| Every level platform reachable, the end of the level reachable, never stuck inside a wall | Done: `sim/standalone/level_check.py` |
-| 51 injected bugs all caught by the testbenches | Done: `sim/standalone/mutation_test.py` |
+| Every platform reachable, the end of the level reachable, never stuck inside a solid | Done: `sim/standalone/level_check.py` |
+| Interactive simulator self-test | Done for the current level |
+| Testbenches (`sim/*.sv`) and the 80-bug mutation test | **Out of date.** Written for the previous test level, so they now fail. To be updated once the new level is settled |
 | Maps to Xilinx 7-series cells in Yosys | Checked at the first stage; not re-run since |
 | Testbenches pass in Vivado's behavioural simulator | Checked at the first stage; the testbenches have changed since and have not been re-run in Vivado |
-| Builds in Vivado and meets timing | Done for the current stage: Vivado 2020.2, Nexys A7-100T, WNS +8.1 ns |
-| Test on the board | Done for the current stage: plays as in the interactive simulator, at the full 60 Hz |
+| Builds in Vivado and meets timing | Done for an earlier stage (Vivado 2020.2, Nexys A7-100T, WNS +8.1 ns). **Not yet built** with the current level |
+| Test on the board | Done for an earlier stage. **Not yet tested** with the current level |
 
 ## Contents
 
@@ -45,19 +45,20 @@ A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the
 - **Two halves, two times.** The screen is split into a top half and a bottom half. Each half shows the same level at a different point in time, so each has its own platforms, walls and enemies.
 - **One player, two bodies.** A copy of the player, a *twin*, appears in each half. The same buttons control both, and they always move together.
 - **Locked physics.** The twins share a single physical state: they are always at the same position within their own half, and move with the same velocity.
-- **What one twin hits, both feel.** If either twin runs into a wall, both stop, even if the other has nothing in front of it. If either twin lands on a platform, both stop falling, even if the other is left standing in mid-air.
+- **What one twin hits, both feel.** If either twin runs into a wall, both stop, even if the other has nothing in front of it. If either twin lands on a platform, both stop falling, even if the other is left standing in mid-air. If either bumps its head, both stop rising.
 
 **The challenge** is that neither half makes sense on its own. One half might show the player standing on nothing; the other half explains why. To get through a level, the player has to watch both halves at once.
 
-The current level is built around this. Its platforms alternate between the top and the bottom half, so each half on its own is a row of impossible gaps, but together they form a path. Its walls are too tall to jump over from the floor, so the only way past them is along that path.
+The level is built around this: see [The level](#the-level-level_pkgsv).
 
 ### Combat
 
-- The player can fire a **projectile** that travels horizontally across the screen.
-- **Enemies are static.** They die when hit by a projectile.
-- If the player runs into an enemy, the player **loses health**.
+- **Facing:** the twins face the way they last walked. This also decides which way sprites will be flipped later.
+- **Firing:** the centre button fires a **projectile** in the direction the twins face. It flies straight, unaffected by gravity, and disappears after 960 pixels (three quarters of a screen), or when it hits a platform, wall or enemy. Up to 10 can be in flight at once. Each shot needs a fresh press: holding the button down fires only once.
+- **Enemies are static.** Two hits from the projectile kill an enemy; after the first, it turns a darker red.
+- **Health:** the twins start with 100. Running into an enemy costs **20**, knocks them back away from it with a small hop, and makes them **invulnerable** for half a second, during which they blink. At 0, the level restarts.
 
-None of this is built yet.
+These all follow the twin rule. Each projectile is drawn in both halves like the twins, and is stopped by a platform, wall or enemy in **either** half. Touching an enemy in either half hurts both twins, because they share one body and one health bar. Each enemy is only drawn in its own half, so a twin can be hurt by an enemy only the other half shows.
 
 ### How this maps to hardware
 
@@ -71,11 +72,10 @@ These follow from the mechanic, and guide the design:
 
 The owners have yet to decide:
 
-- **Controls:** up jumps, left and right walk, centre restarts. Which button fires is still open (down is free).
-- **Projectiles:** do both twins fire? Does a projectile only affect enemies in its own half?
-- **Enemies:** does an enemy exist in only one half, and can only the twin in that half collide with it?
-- **Health:** is it shared? How is it shown, for example on screen, or using the board's LEDs or 7-segment display? And what happens when it runs out?
-- **Levels:** the level now scrolls and is three screens wide. Still open: what counts as finishing it, and whether there is more than one level.
+- **Controls:** up jumps, left and right walk, centre fires. Down is free.
+- **Projectiles and enemies:** these follow the twin rule (see [Combat](#combat)). Still open: whether enemies should ever move.
+- **Health:** shown in a temporary bar on screen. Still open: whether to also show it on the board's LEDs or 7-segment display, and whether running out should do more than restart the level.
+- **Levels:** there is one level, five screens wide. Still open: what happens on reaching the end (nothing does yet), whether there should be gaps in the floor or hazards such as lava, and whether there is more than one level.
 - **Movement:** the current values (walking 4 px per tick, jump speed 15, gravity 1, falling speed capped at 12) feel reasonable but have not been tuned much. They are all constants at the top of `game_top.sv`.
 - **Graphics:** which sprites to use, and where they come from.
 
@@ -84,16 +84,16 @@ The owners have yet to decide:
 | Group Demo criterion (marks) | How the game covers it |
 | --- | --- |
 | User control of a moving object, respecting screen boundaries (2.5) | Done: the twins walk, jump and fall, and stay inside the frame and the level |
-| A map or multiple objects, and interactions between them such as collisions (2.5) | Mostly done: a scrolling three-screen map with platforms and walls, and the twin collision rule. Enemies and projectiles will add more interactions |
-| Extra features using other board inputs and outputs (2) | Not started. Showing health on the LEDs or 7-segment display is one option |
+| A map or multiple objects, and interactions between them such as collisions (2.5) | Done: a scrolling five-screen level with platforms, walls and ceilings in both halves, the twin collision rule, 17 enemies that hurt the twins, and projectiles that kill them |
+| Extra features using other board inputs and outputs (2) | Not started. Showing health on the LEDs or 7-segment display as well as on screen is one option |
 | Use of sprites from a memory block (2) | Not started: see `classproject/sprites/README.md` in the course material |
 | Creative design ideas (1) | The twin mechanic itself |
 
 ### Notes for contributors and coding agents
 
 - **Keep the handout's structure.** We are graded on following the course's structure. Keep `vga_out` as it is, keep all of `drawcon` combinational, and run game logic on the ~60 Hz `gameclk` in `game_top`. The handout allows moving game logic into its own module if that helps. Keep the handout's names, such as `curr_x`, `draw_r` and `blkpos_x`, wherever they still apply.
-- **Keep the tests working.** Update the testbenches in `sim/` along with the code, and make sure `sim/standalone/run_sims.sh` passes. Add matching bugs to `sim/standalone/mutation_test.py` for new logic. If you change the level or the movement constants, update and run `sim/standalone/level_check.py`. If you add a top-level input, also add a key for it in `sim/standalone/live/live_main.cpp`.
-- **Icarus Verilog limits:** inside `always_comb` and `always_ff`, Icarus cannot handle bit-slices of a vector, such as `world_x[5:1]`, in a condition. Put them in an `assign` outside the block instead. It also cannot `force` the arguments of an `automatic` task.
+- **Keep the tests working.** Update the testbenches in `sim/` along with the code, and make sure `sim/standalone/run_sims.sh` passes (they are currently out of date: see the status table). Add matching bugs to `sim/standalone/mutation_test.py` for new logic. After changing the level, run `sim/standalone/level_check.py`, which reads the level straight from `level_pkg.sv`; if you change the movement constants, copy them into it too. If you add a top-level input, also add a key for it in `sim/standalone/live/live_main.cpp`.
+- **Icarus Verilog limits:** inside `always_comb` and `always_ff`, Icarus cannot handle bit-slices of a vector, such as `world_x[5:1]`, in a condition. Put them in an `assign` outside the block instead. It also cannot `force` the arguments of an `automatic` task. In functions called from `always` blocks, use shifts and masks rather than bit-selects, as `level_pkg.sv` does, or Icarus prints a flood of warnings.
 - **Keep this README current**, including the status table and the list below.
 - **Record what you did** in [Contributions](#contributions), because the written reports are individual, and each of us has to explain our own part.
 
@@ -103,16 +103,19 @@ The owners have yet to decide:
 | --- | --- |
 | VGA output, drawing logic, moving block, testbenches, interactive simulator, this README's first version | shayanalihassan, with Claude Code (an AI coding assistant) |
 | Split screen with twins; platforms, gravity, jumping and the shared landing rule; three-screen level with a scrolling camera; walls; level check script; updated tests; this README's game-logic sections; first board test of the full game | YousefAlkhunaizi123, with Claude (an AI assistant) |
+| Facing direction, firing and the projectile; enemies; health, damage, invulnerability, knockback and restarting; the health bar; tests for all of these | shayanalihassan, with Claude Code (an AI coding assistant) |
+| Up to 10 projectiles, stopped by solids; solid collision from every side; platforms and walls in either half or both; the five-screen level; the level check reading `level_pkg.sv` | shayanalihassan, with Claude Code (an AI coding assistant) |
 
 ## Handover: where things stand
 
-**Working and tested on the board:** everything in [Current stage](#project-janus-a7-working-title). All the tests pass, every platform can be reached, and timing is met with a large margin (WNS +8.1 ns on an 11.98 ns pixel clock).
+**Working in simulation, not yet built or tested on the board:** everything in [Current stage](#project-janus-a7-working-title). The level check proves the level can be finished, and the interactive simulator self-test passes. The testbenches and mutation test still describe the previous test level, and need updating once the level is settled.
 
 **Suggested next steps**, roughly in order:
 
-1. **Enemies and projectiles.** Enemies can be stored like platforms and walls in `level_pkg.sv`, with a half, a position and a size, plus an "alive" register per enemy in `game_top`. A projectile needs its own position registers, launched from the twins' position when the fire button is pressed. See the open questions in [Not decided yet](#not-decided-yet).
-2. **Health** on the LEDs or the 7-segment display. This also earns the "extra board I/O" marks.
-3. **Sprites** from block RAM in place of the orange squares. Reading a block RAM takes a clock cycle, so `hsync`, `vsync` and the visible signal will need delaying by one cycle to stay aligned. See [Other notes](#other-notes).
+1. **Playtest the level** in the interactive simulator and on the board, and adjust it in `level_pkg.sv`.
+2. **Update the testbenches and the mutation test** for the new level.
+3. **Health** on the LEDs or the 7-segment display as well. This also earns the "extra board I/O" marks.
+4. **Sprites** from block RAM in place of the coloured squares. Reading a block RAM takes a clock cycle, so `hsync`, `vsync` and the visible signal will need delaying by one cycle to stay aligned. See [Other notes](#other-notes).
 
 **Things to know before building:**
 
@@ -184,7 +187,7 @@ There are two separate rhythms:
 2. `drawcon` asks "what colour belongs at that position?", given where the twins and the camera are, and where `level_pkg` says the platforms and walls are.
 3. `vga_out` puts that colour on the output pins, or black if the position is off-screen.
 
-**Every 1/60 of a second (one game tick, on `gameclk`):** the game logic in `game_top` reads the buttons, works out how the twins walk, jump, fall and collide, moves the camera, and stores the new state. The next frame automatically draws everything in its new place, so nothing has to be "erased".
+**Every 1/60 of a second (one game tick, on `gameclk`):** the game logic in `game_top` reads the buttons, works out how the twins walk, jump, fall and collide, moves the camera and the projectile, applies any damage, and stores the new state. The next frame automatically draws everything in its new place, so nothing has to be "erased".
 
 ### VGA timing used
 
@@ -213,7 +216,7 @@ This section explains the game logic in detail: what is stored, what happens on 
 | Position | Range | Used for |
 | --- | --- | --- |
 | **Screen** x, y | x 0–1279, y 0–799 | `curr_x`, `curr_y`: the pixel `vga_out` is drawing. The fixed white frame |
-| **Level** x | 0–3839 | Where the twins, platforms and walls are along the level. Stored as 12 bits |
+| **Level** x | 0–6399 | Where the twins, platforms, walls, enemies and projectiles are along the level. Stored as 13 bits |
 | **Half** y | 0–399 | Height inside one half, measured down from the top of that half. Both halves use the same values |
 
 Converting between them is just addition:
@@ -227,65 +230,81 @@ Because the twins have one level x and one half y, and both halves are drawn wit
 
 The level is a **package**: a set of definitions that both `drawcon` (to draw the level) and `game_top` (to collide with it) import. Keeping it in one place means the picture and the physics can never disagree about where something is.
 
-Each object is described by small functions, for example `plat_x0(i)` returns the left edge of platform `i`. These functions only ever get constant arguments, so Vivado turns them into fixed numbers; they produce no hardware of their own.
+**Solids.** Every platform and wall is a rectangle, listed on one line of a table:
 
-**Platforms:** 12 platforms, 160 pixels wide and 16 thick, 260 pixels apart (160 of platform, then a 100-pixel gap). They **alternate halves**, even ones in the top half and odd ones in the bottom half.
+```systemverilog
+//                kind      half    x    y    width height
+ 2: return rect(WALL,     TOP,     860, 230,  32, 160);   // first twin wall
+```
 
-| Platform | Half | Level x | Top edge (half y) | | Platform | Half | Level x | Top edge |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | Top | 300–459 | 280 | | 6 | Top | 1860–2019 | 220 |
-| 1 | Bottom | 560–719 | 200 | | 7 | Bottom | 2120–2279 | 280 |
-| 2 | Top | 820–979 | 120 | | 8 | Top | 2380–2539 | 200 |
-| 3 | Bottom | 1080–1239 | 160 | | 9 | Bottom | 2640–2799 | 120 |
-| 4 | Top | 1340–1499 | 200 | | 10 | Top | 2900–3059 | 180 |
-| 5 | Bottom | 1600–1759 | 140 | | 11 | Bottom | 3160–3319 | 240 |
+- `kind` is `PLATFORM` (drawn grey) or `WALL` (drawn brown: walls, buildings, ceilings). Both are **solid from every side**: the twins land on top, bump their heads on the underside, and are stopped by the sides.
+- `half` is `TOP`, `BOTTOM` or `BOTH`. `BOTH` is for things that exist at both points in time. The half only decides where a solid is **drawn**: for the physics, every solid counts for both twins.
+- `x` and `y` are the top-left corner (level x, and half y), and the floor of each half is at y 390.
 
-Each platform is at most 80 pixels higher than the one before it, and a jump is 120 pixels high (see below), so each one can be reached. The floor is at half y 390, so the first platform is 110 pixels above it.
+**Enemies** are listed the same way, with just their half and top-left corner, since they are all 32×32: `0: return at(BOTTOM, 600, 358);`. An enemy must stand on the floor or on a solid in its own half.
 
-**Walls:** 3 walls, 24 pixels wide, standing on the floor of one half and reaching up to their top edge. Each one stands in a gap between two platforms.
+`rect()` packs each line into 64 bits, and small functions such as `solid_x0(i)` read the fields back out. They are only ever used with constant arguments, so Vivado turns them into fixed numbers; they produce no hardware of their own.
 
-| Wall | Half | Level x | Top edge (half y) | Height above the floor |
-| --- | --- | --- | --- | --- |
-| 0 | Bottom | 760–783 | 220 | 170 |
-| 1 | Top | 1800–1823 | 240 | 150 |
-| 2 | Bottom | 2840–2863 | 200 | 190 |
+**The current level** is five screens wide, one region per screen. It is loosely based on a level drawing from the original *Project Janus*:
 
-All three are taller than a jump from the floor (120 pixels), so the only way past each one is along the platforms. That is what makes the twin mechanic necessary rather than optional.
+| Region | Level x | What happens |
+| --- | --- | --- |
+| 1. The Janus facility | 0–1279 | A gentle start. The first enemy is only in the bottom half. The first wall is only in the top half and too tall to jump, so the twins need a platform that is only in the bottom half. Then a low ceiling in the bottom half stops the twins jumping over an enemy that only the top half shows: it has to be shot |
+| 2. The crater | 1280–2559 | An open area full of enemies. An overhang in the top half limits jumping over a bottom-half enemy. The exit wall is too tall, so the only way out is up three platforms that alternate halves, past an enemy guarding the middle one |
+| 3. The large building | 2560–3839 | The building's walls exist in both times. It is climbed through openings in its three floors; each floor is partly in one half and partly in the other, so the twins keep standing on nothing. The exit is a jump from the top floor onto the right wall |
+| 4. The staircase | 3840–5119 | Five steps alternating between the halves lead up to a great wall, with an enemy on one step. Beyond it, a tunnel with a low ceiling in the top half traps the twins on the floor with an enemy in the bottom half, then two ruined towers in opposite halves |
+| 5. The arena | 5120–6399 | Five platforms, alternating halves, with an enemy on almost every one, lead up to a high dais at the end of the level, guarded by the last enemy |
+
+`level_check.py` shows that the fastest possible run, ignoring enemies, takes about 30 seconds. With 17 enemies to shoot or avoid, a normal first play takes considerably longer.
 
 ### The game state
 
-Everything the game needs to remember is in five registers in `game_top`, all updated together once per game tick:
+Everything the game needs to remember is in registers in `game_top`, all updated together once per game tick. These five hold the movement:
 
 | Register | Width | Meaning | Starts at |
 | --- | --- | --- | --- |
-| `blkpos_x` | 12 bits | Level x of the twins' left edge | 40 |
+| `blkpos_x` | 13 bits | Level x of the twins' left edge | 40 |
 | `blkpos_y` | 10 bits | Half y of the twins' top edge | 358 (standing on the floor) |
 | `vel_y` | 8 bits, signed | Vertical speed in pixels per tick. Positive is downwards, negative upwards | 0 |
 | `on_ground` | 1 bit | Whether the twins ended the last tick standing on something | 1 |
-| `cam_x` | 12 bits | Level x shown at the left edge of the screen | 0 |
+| `cam_x` | 13 bits | Level x shown at the left edge of the screen | 0 |
+
+These hold the facing direction, health, the projectile and the enemies:
+
+| Register | Width | Meaning | Starts at |
+| --- | --- | --- | --- |
+| `facing_left` | 1 bit | The way the twins face: the last direction pressed | 0 (right) |
+| `health` | 7 bits | Health left, 0–100 | 100 |
+| `invul` | 6 bits | Ticks of invulnerability left | 0 |
+| `knock`, `knock_left` | 4 bits, 1 bit | Ticks of knockback left, and its direction | 0 |
+| `bullet_active` | 1 bit per slot | Which of the 10 projectile slots hold a projectile in flight | none |
+| `bullet_x`, `bullet_y`, `bullet_left` | 13, 10, 1 bits per slot | Each projectile's level x, half y and direction | |
+| `bullet_dist` | 10 bits per slot | How far each projectile has flown | |
+| `btn_c_prev` | 1 bit | The centre button on the last tick, to detect a fresh press | 0 |
+| `enemy_alive`, `enemy_hit` | 1 bit per enemy | Whether each enemy is alive, and whether it has been shot once | all alive, none hit |
 
 There is **only one set** of these. Both twins are drawn from them, which is why they can never get out of step.
 
-The centre button puts all five back to their starting values.
+Running out of health puts all of them back to their starting values, which restarts the level.
 
 ### What happens on every game tick
 
-The new values are worked out by two combinational blocks (`always_comb`) from the current state and the buttons. A single `always_ff` on `gameclk` then stores them all at once. The steps run in this order, because each one uses the result of the one before:
+The new movement is worked out by two combinational blocks (`always_comb`) from the current state and the buttons. A single `always_ff` on `gameclk` then stores them all at once. The steps run in this order, because each one uses the result of the one before:
 
 #### 1. Walking
 
-If left is pressed, `x_next = blkpos_x − 4`; if right is pressed, `blkpos_x + 4`. The move only happens if it stays inside the level: the twins' left edge must stay between 10 and 3798 (3840 − 10 − 32), so that they never overlap the white frame at either end. Left wins if both are pressed.
+If left is pressed, `x_next = blkpos_x − 4`; if right is pressed, `blkpos_x + 4`. The move only happens if it stays inside the level: the twins' left edge must stay between 10 and 6358 (6400 − 10 − 32), so that they never overlap the white frame at either end. Left wins if both are pressed.
 
-The twins start at 40, a multiple of 4, so they can only reach 12 and 3796, which leaves a 2-pixel gap to the frame at each end.
+The twins start at 40, a multiple of 4, so they can only reach 12 and 6356, which leaves a 2-pixel gap to the frame at each end.
 
-#### 2. Walls
+#### 2. Solids from the side
 
-Each wall is checked against the new position. A wall is in the way if:
+Every solid is checked against the new position. A solid is in the way if:
 
-- the twins would overlap it horizontally: `x_next + 32 > wall's left edge` and `x_next < wall's right edge`, and
-- it reaches up to the twins' height: `blkpos_y + 32 > wall's top`.
+- the twins would overlap it horizontally: `x_next + 32 > its left edge` and `x_next < its right edge`, and
+- it overlaps them vertically: `blkpos_y + 32 > its top` and `blkpos_y < its bottom`.
 
-If so, the twins are placed right against it instead: at `wall's left edge − 32` when walking right, or at `wall's right edge` when walking left. **Walls in both halves are checked**, so a wall that is only in the bottom half also stops the twin in the top half.
+If so, the twins are placed right against it instead: at `its left edge − 32` when walking right, or at `its right edge` when walking left. **Solids in both halves are checked**, so a wall that is only in the bottom half also stops the twin in the top half.
 
 #### 3. Camera
 
@@ -293,7 +312,7 @@ The camera keeps the twins between screen x 400 and 848, a "dead zone" in the mi
 
 - If the twins would be right of screen x 848 (`x_next − cam_x > 848`), the camera moves to `x_next − 848`.
 - If they would be left of screen x 400, it moves to `x_next − 400`.
-- It is then limited to 0–2560 (3840 − 1280), so the screen never shows anything past either end of the level.
+- It is then limited to 0–5120 (6400 − 1280), so the screen never shows anything past either end of the level.
 
 When the twins walk past the edge of the dead zone, the camera moves by exactly as much as they do each tick, 4 pixels. The twins stay still on the screen and the level slides past at the same speed, so the scrolling is smooth. Near the ends of the level the camera stops and the twins walk to the edge of the screen instead.
 
@@ -308,22 +327,20 @@ When the twins walk past the edge of the dead zone, the camera moves by exactly 
 
 `y_next = blkpos_y + vy_next`. This is signed arithmetic, because near the top of the screen `y_next` can briefly be negative.
 
-#### 6. Landing on platforms and walls
+#### 6. Landing on solids, and bumping into them
 
-While falling (speed above 0), every platform and every wall top is checked. The twins land on one if:
+Every solid is checked at the twins' **new** x, from step 2.
 
-- they overlap it horizontally at their **new** x, from step 2, and
-- their feet were **at or above** its top edge before this tick (`blkpos_y + 32 ≤ top`), and
-- their feet are **at or below** it after this tick (`y_next + 32 ≥ top`).
+**While falling** (speed above 0), the twins land on a solid if their feet were **at or above** its top edge before this tick (`blkpos_y + 32 ≤ top`), and are **at or below** it after (`y_next + 32 ≥ top`). Then `y_next` becomes `top − 32`, so they stand exactly on it, and `landed` becomes 1.
 
-If so, `y_next` becomes `top − 32`, so they stand exactly on it, and `landed` becomes 1.
+**While rising** (speed below 0), they bump into a solid if their head was **at or below** its bottom edge before this tick (`blkpos_y ≥ bottom`), and is **above** it after (`y_next < bottom`). Then `y_next` becomes `bottom`, so their head touches it, and the speed is set to 0.
 
-Some details of this check matter:
+Some details of these checks matter:
 
-- **It checks the whole path, not just the end point.** Falling at up to 12 pixels per tick, the twins could pass straight through a 16-pixel platform between two ticks if only their final position were checked. Checking whether the feet *crossed* the top edge catches that at any speed.
-- **Platforms are one-way.** The check only happens while falling, so the twins jump up through a platform from below and land on top of it. This is common in platformers, and keeps the logic simple.
-- **Platforms and walls in both halves are checked.** This is the twin rule: if either twin's half has something under them, both stop. The twin in the other half is left standing on nothing.
-- **If two platforms are crossed in one tick, the higher one wins.** After landing on the higher one, `y_next` is above the lower one's top edge, so the lower one no longer counts as crossed.
+- **They check the whole path, not just the end point.** Moving up to 15 pixels per tick, the twins could pass straight through a 16-pixel platform between two ticks if only their final position were checked. Checking whether the feet or head *crossed* an edge catches that at any speed.
+- **Solids in both halves are checked.** This is the twin rule: if either twin's half has something under them, both stop. If either twin's half has something above them, both bump their heads.
+- **If two solids are crossed in one tick, the nearest wins.** After landing on the higher one, `y_next` is above the lower one's top edge, so the lower one no longer counts as crossed, and the same goes for heads.
+- **Horizontal first, then vertical.** Side collisions use the old y, and landing and bumping use the new x, so the twins can never end up inside a solid, even moving diagonally into a corner. `level_check.py` confirms this for every reachable state.
 
 #### 7. Ceiling and floor
 
@@ -355,7 +372,33 @@ Standing still works through the same steps: each tick, gravity adds 1 to the sp
 - **Time in the air:** 32 ticks when landing at the same height, roughly half a second.
 - **Distance covered while walking:** about 32 × 4 ≈ **125 pixels**, less when landing higher up. The platform gaps are 100 pixels.
 
-These numbers are why the platforms are at most 80 pixels higher than the one before, with gaps of 100 pixels: every jump in the level is comfortably possible, but walls of 150 pixels or more are not.
+These numbers guide the level design: a climb of up to about 100 pixels with a gap of under 100 is comfortable, while a wall more than 120 pixels high cannot be jumped from the floor. A low ceiling limits a jump further: under a ceiling 60 pixels above the floor, the twins can only rise 28 pixels, not enough to clear a 32-pixel enemy.
+
+### Health, firing and enemies
+
+These are worked out on the same game tick as the movement. One extra combinational block runs first, and one runs after the movement.
+
+#### Touching an enemy (before the movement)
+
+Using the twins' current position, every live enemy is checked for overlap, in **both** halves, the same way walls are. If the twins are touching one, and `invul` is 0, that is a **hit**:
+
+- `health` drops by 20, `invul` is set to 30 (half a second), and `knock` to 7.
+- The **knockback** pushes the twins 8 pixels per tick away from the enemy for 8 ticks in all, 64 pixels, starting on the hit tick itself. It replaces walking, so the buttons cannot fight it. It still respects walls and the ends of the level. "Away" is decided by comparing the centres of the twins and the enemy.
+- A **hop**: the vertical speed is set to −6 instead of jumping or applying gravity, so the twins rise 21 pixels and fall back.
+- While `invul` is above 0, touching an enemy does nothing, and the twins **blink**: they are hidden whenever bit 2 of `invul` is 0, so 4 ticks on, 4 ticks off.
+- If a hit would take health to 0 (health was 20 or less), the level **restarts** instead: every register goes back to its starting value.
+
+#### Facing and the projectiles (after the movement)
+
+1. **Facing:** left sets `facing_left`, right clears it, and with neither it stays. This happens even when a wall stops the twins.
+2. **Moving:** each projectile in flight moves 16 pixels per tick, adding to its `bullet_dist`. It disappears once `bullet_dist` reaches 960, or at either end of the level. Its `y` never changes, so gravity does not affect it.
+3. **Firing:** a fresh press of the centre button (it is down now but was not on the last tick) puts a new projectile into the **first free slot** of the 10, if there is one. It starts just in front of the twins at their new position, 8 pixels left of them or right next to their right edge, level with their middle (`y + 12`), and flies the way they face.
+4. **Solids:** each projectile is checked against every solid, in **both** halves. If it overlaps one, it disappears.
+5. **Enemies:** otherwise it is checked against every live enemy, in **both** halves. On a hit, it disappears. If that enemy had already been shot (`enemy_hit`), the enemy dies (`enemy_alive` cleared); otherwise `enemy_hit` is set. A projectile moving 16 pixels per tick cannot skip over a solid or an enemy at least 16 pixels wide.
+
+#### Adding enemies
+
+Enemies are listed in `level_pkg.sv` with the platforms and walls: raise `NUM_ENEMY` and add a line to the `enemy()` table. `game_top` and `drawcon` loop over all of them, so nothing else needs to change.
 
 ### Drawing (`drawcon.sv`)
 
@@ -365,24 +408,28 @@ For each pixel, `drawcon` first works out:
 - `in_bottom`: which half is being drawn,
 - `world_x = draw_x + cam_x`: the level position this pixel shows.
 
-Then it decides the colour from five layers, front to back. The first layer with something at this pixel wins:
+Then it decides the colour from eight layers, front to back. The first layer with something at this pixel wins:
 
 | Layer | Colour | Drawn when | Uses |
 | --- | --- | --- | --- |
-| 1. Twins | Orange (F,8,0) | `world_x` and `half_y` are inside the 32×32 square at `blkpos_x`, `blkpos_y` | Level x |
-| 2. Frame | White (F,F,F) | Within 10 pixels of the edge of either half | **Screen** x, so it does not scroll |
-| 3. Walls | Brown (8,5,2) | Inside a wall **that belongs to the half being drawn** | Level x |
-| 4. Platforms | Grey (A,A,A) | Inside a platform **that belongs to the half being drawn** | Level x |
-| 5. Background | Navy (1,2,5), with a lighter dot (3,4,8) every 64 pixels | Everywhere else | Level x for the dots |
+| 1. Health bar | Outline light grey (C,C,C); health left green (2,C,2); health lost dark red (5,1,1) | Screen x 20–223, half y 20–35, **bottom half only**. 2 pixels per point of health | **Screen** x, so it does not scroll |
+| 2. Twins | Orange (F,8,0) | `world_x` and `half_y` are inside the 32×32 square at `blkpos_x`, `blkpos_y`, unless blinking | Level x |
+| 3. Frame | White (F,F,F) | Within 10 pixels of the edge of either half | **Screen** x, so it does not scroll |
+| 4. Projectiles | Yellow (F,E,3) | Inside any of the 8×8 projectiles, in **both** halves | Level x |
+| 5. Enemies | Red (F,0,0), or darker (8,0,0) once shot | Inside a live enemy **that belongs to the half being drawn** | Level x |
+| 6. Walls | Brown (8,5,2) | Inside a wall **in the half being drawn**, or in both | Level x |
+| 7. Platforms | Grey (A,A,A) | Inside a platform **in the half being drawn**, or in both | Level x |
+| 8. Background | Navy (1,2,5), with a lighter dot (3,4,8) every 64 pixels | Everywhere else | Level x for the dots |
 
 - **Everything except the frame uses level x**, so it scrolls. The frame uses screen x, so it stays still and the level slides behind it. The frame is drawn in front of the walls and platforms for that reason.
 - **The background dots** are only there to show movement. On a plain navy background, scrolling would be invisible between platforms.
-- **Each platform and wall is only drawn in its own half**, but in the physics it counts for both. That difference is the whole game mechanic.
+- **Each platform and wall is only drawn in its own half** (unless it is in both), but in the physics it counts for both. That difference is the whole game mechanic.
+- **A generate loop builds the comparators.** For each solid, enemy and projectile slot, `drawcon` uses a `for (genvar ...)` loop to build one fixed set of comparators, with the object's edges as constants worked out from `level_pkg` when the design is built.
 
 ### Why this suits an FPGA
 
-- **All the checks happen at once.** The `for` loops over the platforms and walls do not run one after another in hardware. Vivado builds one set of comparators per object, all working in parallel, and the loop only saves writing them out 15 times. In the drawing logic, every pixel is compared against every platform and wall in the same 12-nanosecond clock cycle.
-- **There is plenty of time left.** Vivado reports a worst negative slack (WNS) of **+8.1 ns** on the 11.98 ns pixel clock: the slowest path through the drawing logic takes under 4 ns. There is room for many more objects before timing becomes a problem.
+- **All the checks happen at once.** The loops over the solids, enemies and projectiles do not run one after another in hardware. Vivado builds one set of comparators per object, all working in parallel; the loops only save writing them out. In the drawing logic, every pixel is compared against all 34 solids, 17 enemies and 10 projectile slots in the same 12-nanosecond clock cycle.
+- **Timing.** At an earlier stage, with 15 solids, Vivado reported a worst negative slack (WNS) of **+8.1 ns** on the 11.98 ns pixel clock. The current level has more objects, so check the timing report after building it.
 - **There is no frame buffer.** A 1280×800 image with 12 bits per pixel would need about 1.5 MB, more than the FPGA's block RAM. Working out each pixel's colour as it is sent needs no image memory at all.
 
 ## The modules
@@ -412,41 +459,44 @@ A package, not a module: it holds constants and functions that `drawcon` and `ga
 
 | Name | What it gives |
 | --- | --- |
-| `LEVEL_W` | Width of the level: 3840 |
-| `NUM_PLAT`, `PLAT_W`, `PLAT_H` | Number of platforms (12), and their width (160) and thickness (16) |
-| `plat_half(i)`, `plat_x0(i)`, `plat_x1(i)`, `plat_y(i)` | Platform `i`'s half (0 top, 1 bottom), left edge, right edge (exclusive) and top edge |
-| `NUM_WALL`, `WALL_W` | Number of walls (3) and their width (24) |
-| `wall_half(i)`, `wall_x0(i)`, `wall_x1(i)`, `wall_y(i)` | The same for wall `i`. A wall goes from its top edge down to the floor |
+| `LEVEL_W` | Width of the level: 6400 |
+| `PLATFORM`, `WALL`, `TOP`, `BOTTOM`, `BOTH` | The kinds and halves used in the tables |
+| `NUM_SOLID`, `solid(i)` | The number of platforms and walls (34), and the table of them |
+| `solid_kind(i)`, `solid_half(i)`, `solid_x0(i)`, `solid_x1(i)`, `solid_y0(i)`, `solid_y1(i)` | Solid `i`'s kind, half, left edge, right edge (exclusive), top edge and bottom edge (exclusive) |
+| `NUM_ENEMY`, `ENEMY_W`, `ENEMY_H`, `enemy(i)` | The number of enemies (17), their size (32×32), and the table of them |
+| `enemy_half(i)`, `enemy_x0(i)`, `enemy_x1(i)`, `enemy_y(i)` | Enemy `i`'s half, left edge, right edge (exclusive) and top edge |
 
-To change the level, edit this file, then update `sim/standalone/level_check.py` and the testbench models to match.
+To change the level, edit the two tables in this file, then run `sim/standalone/level_check.py`, which reads them directly.
 
 ### `drawcon.sv`: drawing logic
 
 | Port | Direction | Width | Purpose |
 | --- | --- | --- | --- |
-| `blkpos_x` | in | 12 | Level x of the twins' left edge |
+| `blkpos_x` | in | 13 | Level x of the twins' left edge |
 | `blkpos_y` | in | 10 | Half y of the twins' top edge |
-| `cam_x` | in | 12 | Level x shown at the left edge of the screen |
+| `blk_visible` | in | 1 | 0 while the twins blink |
+| `cam_x` | in | 13 | Level x shown at the left edge of the screen |
+| `bullet_active`, `bullet_x`, `bullet_y` | in | 1, 13, 10 per slot | Which projectile slots are in flight, and their level x and half y |
+| `enemy_alive`, `enemy_hit` | in | 1 per enemy | Which enemies are alive, and which have been shot once |
+| `health` | in | 7 | Health left, for the health bar |
 | `draw_x`, `draw_y` | in | 11, 10 | Screen pixel currently being drawn |
 | `r`, `g`, `b` | out | 4 each | Colour of that pixel |
 
-This module has no clock and no memory, so its output depends only on its current inputs. It works out `half_y`, `in_bottom` and `world_x`, then each layer in its own `always_comb` block (background, platforms, walls, twins), and a final `always_comb` block picks the front-most layer. See [Drawing](#drawing-drawconsv) above.
-
-A layer colour of 0 means "nothing here", so the next layer shows through. More objects can be layered the same way.
+This module has no clock and no memory, so its output depends only on its current inputs. It works out `half_y`, `in_bottom` and `world_x`, then each layer (health bar, background, platforms and walls, enemies, projectiles, twins), and a final `always_comb` block picks the front-most layer. See [Drawing](#drawing-drawconsv) above.
 
 ### `game_top.sv`: top level
 
 | Port | Direction | Width | Purpose |
 | --- | --- | --- | --- |
 | `clk` | in | 1 | 100 MHz board clock |
-| `btn_c`, `btn_u`, `btn_d`, `btn_l`, `btn_r` | in | 1 each | Buttons, active high. `btn_d` is not used yet |
+| `btn_c`, `btn_u`, `btn_d`, `btn_l`, `btn_r` | in | 1 each | Buttons, active high. Centre fires, up jumps, left and right walk. `btn_d` is not used yet |
 | `pix_r`, `pix_g`, `pix_b`, `hsync`, `vsync` | out | | VGA connector |
 
 It contains the following:
 
 - **Pixel clock:** `clk_wiz_0` (instance `clk_div_83mhz`) makes the 83.46 MHz `pixclk` for `vga_out`.
 - **Game clock:** `clk_wiz_1` (instance `clk_div_60hz`) makes a 5 MHz `slowclk`. A counter divides it further: `gameclk` toggles every 41,667 cycles, which gives 5 MHz ÷ (2 × 41,667) ≈ 60 Hz.
-- **Game logic:** two `always_comb` blocks work out the next state (walking, walls and camera in one; jump, gravity, landing, ceiling and floor in the other), and one `always_ff` on `gameclk` stores it. See [What happens on every game tick](#what-happens-on-every-game-tick).
+- **Game logic:** four `always_comb` blocks work out the next state (touching enemies; walking, knockback, walls and camera; jump, gravity, landing, ceiling and floor; facing and the projectile), and one `always_ff` on `gameclk` stores it. See [What happens on every game tick](#what-happens-on-every-game-tick) and [Health, firing and enemies](#health-firing-and-enemies).
 
 All the movement constants are `localparam`s near the top of the file:
 
@@ -459,18 +509,25 @@ All the movement constants are `localparam`s near the top of the file:
 | `CAM_LEFT`, `CAM_RIGHT` | 400, 848 | The camera's dead zone, in screen x |
 | `X_START`, `Y_START` | 40, 358 | Where the twins start |
 | `FLOOR_Y`, `CEIL_Y` | 358, 10 | Lowest and highest `blkpos_y` |
+| `MAX_HEALTH`, `ENEMY_DAMAGE` | 100, 20 | Starting health, and the cost of touching an enemy |
+| `INVUL_TICKS` | 30 | Invulnerability after a hit (half a second) |
+| `KNOCK_TICKS`, `KNOCK_STEP`, `KNOCK_HOP` | 8, 8, 6 | Knockback length in ticks, pixels per tick, and the hop's upward speed |
+| `NUM_BULLETS` | 10 | The most projectiles in flight at once |
+| `BULLET_SIZE`, `BULLET_SPEED`, `BULLET_RANGE` | 8, 16, 960 | A projectile's size, speed in pixels per tick, and how far it flies |
 
 ## How the design is tested
 
 There are four kinds of test. All of them run on a Mac, Linux or Windows without Vivado.
 
+> **The testbenches and the mutation test are out of date.** They were written for the previous test level and single projectile, so they now fail. They will be updated once the new level is settled. The level check and the interactive simulator's self-test are up to date.
+
 1. **Testbenches** (`sim/*.sv`), each comparing the design against its own independent model:
    - `vga_out_tb` checks the counters, sync pulses, blanking and `curr_x`/`curr_y` on every clock cycle of two frames.
-   - `drawcon_tb` checks the colour of **every pixel on the screen** for seven twin and camera positions, including the start, standing on a platform, standing on a wall, overlapping a platform and the frame, partway along the level and at its right end.
-   - `game_top_tb` presses buttons and checks the twins' position after each step: walking, a jump (15 pixels on the first tick, no second jump in mid-air, 120 pixels at the top, back on the floor), landing on platform 0, falling off it, each wall stopping the twins from either side (including wall 1, which is in the other half), standing on a wall, the camera following and stopping at both ends, both ends of the level and the centre button. It also checks individual pixels at the VGA outputs, and the clock rates. A `teleport` task moves the twins past a wall so a test can start there.
+   - `drawcon_tb` checks the colour of **every pixel on the screen** for nine combinations: seven twin and camera positions, including the start, standing on a platform, standing on a wall, overlapping a platform and the frame, partway along the level and at its right end; and two combat states, with the projectile in front of a once-shot enemy and 40 health, and with the twins blinking, the enemy dead, no health and the projectile partly behind the frame.
+   - `game_top_tb` presses buttons and checks the twins' position after each step: walking, a jump (15 pixels on the first tick, no second jump in mid-air, 120 pixels at the top, back on the floor), landing on platform 0, falling off it, each wall stopping the twins from either side (including wall 1, which is in the other half), standing on a wall, the camera following and stopping at both ends, and both ends of the level. For combat, it checks the facing direction, firing both ways, one projectile at a time, holding the button not firing again, the projectile's speed and range, hitting the enemy in the other half, two hits killing it, a dead enemy doing no harm, damage, blinking, the knockback's distance and direction, no damage while invulnerable, and the restart when health runs out. It also checks individual pixels at the VGA outputs, and the clock rates. A `teleport` task moves the twins past a wall so a test can start there, and `set_health` sets the health to test running out.
 2. **The interactive simulator's self-test** (`run_live.sh --selftest`) presses keys in the real design running in Verilator and checks the picture.
-3. **Mutation testing** (`mutation_test.py`) deliberately puts 51 different bugs into the design, one at a time, such as a wall that stops a pixel early, a camera that never moves or platforms drawn in both halves, and checks that the testbenches catch every one. This shows the tests really check what they claim to.
-4. **The level check** (`level_check.py`) is a Python model of the game logic that tries every button combination from every state the twins can reach, about 6 million states. It proves that every platform can be stood on, that the end of the level can be reached, and that the twins can never end up inside a wall.
+3. **Mutation testing** (`mutation_test.py`) deliberately puts 80 different bugs into the design, one at a time, such as a wall that stops a pixel early, a camera that never moves, platforms drawn in both halves, an enemy that dies in one shot or a projectile that fires while the button is held, and checks that the testbenches catch every one. This shows the tests really check what they claim to.
+4. **The level check** (`level_check.py`) reads the level straight from `level_pkg.sv`, and uses a Python model of the game logic to try every button combination from every state the twins can reach, about 94,000 states. It proves that every platform can be stood on, that the end of the level can be reached, and that the twins can never end up inside a solid. It also checks that every enemy stands on something in its own half, and reports the fastest possible finish. It leaves out enemies and projectiles: enemies are not solid and can always be shot, so they cannot block the way. When the current level was designed, the model was checked against the real SystemVerilog: along the fastest route through the whole level, 1772 ticks, the two agreed on the twins' position on every tick.
 
 ## Vivado setup
 
@@ -560,7 +617,7 @@ To run one:
 5. Connect the board's **PROG/UART** micro-USB port to your computer and connect a VGA cable to a monitor. Turn the board on.
 6. Click **Open Hardware Manager → Open Target → Auto Connect → Program Device**, choose your device, leave the suggested `.bit` file and click **Program**. Or program it from a Mac, below.
 
-**What you should see:** two navy halves, each with a white frame, and an orange twin standing on the floor at the left of each. The left and right buttons walk, up jumps and the centre button restarts. Walking right, the level scrolls; grey platforms alternate between the halves, and brown walls stop both twins.
+**What you should see:** two navy halves, each with a white frame, and an orange twin standing on the floor at the left of each. A green health bar is in the top-left corner of the bottom half, and a red enemy stands near the start, in the bottom half only. The left and right buttons walk, up jumps and the centre button fires a yellow projectile. Walking into the enemy costs health, knocks the twins back and makes them blink; two shots kill it. Walking right, the level scrolls; grey platforms alternate between the halves, and brown walls stop both twins.
 
 ### Programming the board from a Mac
 
@@ -623,8 +680,8 @@ You can run every testbench on any computer, including a Mac, using [Icarus Veri
 ```bash
 brew install icarus-verilog
 sim/standalone/run_sims.sh                 # all testbenches, plus frames saved as PNGs in sim/standalone/out/
-python3 sim/standalone/mutation_test.py    # injects 51 bugs and checks each is caught (takes several minutes)
-python3 sim/standalone/level_check.py      # proves the level can be finished (takes about a minute)
+python3 sim/standalone/mutation_test.py    # injects 80 bugs and checks each is caught (takes 15-30 minutes)
+python3 sim/standalone/level_check.py      # proves the level can be finished (takes a few seconds)
 ```
 
 These use simple stand-ins for the Clocking Wizards (`sim/standalone/ip_stubs.sv`), so they test the logic and not the real clocks. They do not replace running the design in Vivado and on the board.
@@ -644,12 +701,12 @@ sim/standalone/live/run_live.sh --selftest   # automatic check of the keys and p
 | Left and right arrows | `btn_l`, `btn_r` | Walk |
 | Up arrow | `btn_u` | Jump |
 | Down arrow | `btn_d` | Not used yet |
-| Spacebar | `btn_c` (centre) | Back to the start |
+| Spacebar | `btn_c` (centre) | Fire |
 | Esc | | Quits the simulator |
 
 Do not touch the keyboard while `--selftest` runs: a real key press reaches the window and can make it fail.
 
-**It runs slower than the real board**, because every pixel of every frame is simulated. It reaches about 10–15 fps on a recent Mac, compared with the board's 60, and the window title shows the current rate. The game logic keeps its real ratio of about one game tick per frame, so everything happens at the same fraction of real speed: jumps look floaty in the window but are normal on the board.
+**It runs slower than the real board**, because every pixel of every frame is simulated. It reaches about 12 fps on a recent Mac, compared with the board's 60, and the window title shows the current rate. The game logic keeps its real ratio of about one game tick per frame, so everything happens at the same fraction of real speed: jumps look floaty in the window but are normal on the board.
 
 It builds from the source files each time, so any change to `src/` is included the next time you run it. Like a monitor, it only uses the top-level outputs and finds its place in each frame from `hsync` and `vsync`, so broken sync gives a broken picture.
 
@@ -679,8 +736,7 @@ If all of that succeeds, the literal wiring can replace this arrangement.
 
 ### Other notes
 
-- **Clock domains:** the game state (`blkpos_x`, `blkpos_y`, `cam_x`) changes on `gameclk` but is read by logic producing pixels on `pixclk`, and the two clocks are not synchronised. If the state changes partway through a frame, that one frame can show the top of the picture in the old position and the bottom in the new one, a small tear. This comes with the structure in the handout and has not been noticeable. If it ever is, the state could be updated only during vertical blanking.
+- **Clock domains:** the game state (`blkpos_x`, `blkpos_y`, `cam_x`) changes on `gameclk` but is read by logic producing pixels on `pixclk`, and the two clocks are not synchronised. If the state changes partway through a frame, that one frame can show the top of the picture in the old position and the bottom in the new one, a small tear. This comes with the structure in the handout. It is most visible on the projectile: the interactive simulator has shown it 16 pixels further on in the bottom half than in the top half, one tick's movement. On the board, the game tick and the frame run at almost the same rate, so the point where the picture splits drifts only slowly, and could stay in view for minutes at a time. If it becomes a problem, the state could be updated only during vertical blanking.
 - **Button input:** buttons go straight into the game logic without a synchroniser. Reading them at only 60 Hz makes bounce a non-issue and problems very unlikely, but a two-flip-flop synchroniser would be the textbook addition.
 - **Combinational outputs:** `pix_*`, `hsync` and `vsync` come from combinational logic, as the handout's `assign` statements specify, so they are not perfectly clean at the instant they change. Sprite memories will add a clock cycle of delay, so this alignment will need revisiting at that stage.
-- **One-way platforms only:** the twins can jump up through platforms. Walls are solid from the side, but nothing can be hit from underneath, because walls always reach the floor. A ceiling or an overhang would need a check while rising, too.
 - **Walking and landing use the new x:** the landing check uses the position *after* walking and wall collisions. If it used the old position, walking off the edge of a wall while falling could put the twins inside the wall's corner.

@@ -1,7 +1,8 @@
 `timescale 1ns / 1ps
 
-// game_top_tb: tests the whole design: clocks, position logic and the pixels
-// reaching the outputs. Needs both clock wizard IPs to be generated.
+// game_top_tb: tests the whole design: clocks, movement, firing, enemies,
+// health, and the pixels reaching the outputs. Needs both clock wizard IPs to
+// be generated.
 module game_top_tb;
 
     logic clk = 1'b0;
@@ -51,6 +52,29 @@ module game_top_tb;
         {btn_c, btn_u, btn_d, btn_l, btn_r} = 5'b00000;
     endtask
 
+    // Like press(), but starts straight away. Use it when already at a falling
+    // edge of the game clock, to hold buttons for an exact number of ticks.
+    task automatic hold(input logic [4:0] buttons, input int ticks);
+        {btn_c, btn_u, btn_d, btn_l, btn_r} = buttons;
+        repeat (ticks) @(negedge uut.gameclk);
+        {btn_c, btn_u, btn_d, btn_l, btn_r} = 5'b00000;
+    endtask
+
+    task automatic check_int(input int got, input int want, input string what);
+        if (got !== want) begin
+            errors++;
+            $display("FAIL %s: %0d, expected %0d", what, got, want);
+        end
+    endtask
+
+    task automatic check_bullet(input bit active, input int x, input int y, input string what);
+        if (uut.bullet_active !== active || uut.bullet_x !== x || uut.bullet_y !== y) begin
+            errors++;
+            $display("FAIL %s: projectile active %b at (%0d,%0d), expected active %b at (%0d,%0d)",
+                     what, uut.bullet_active, uut.bullet_x, uut.bullet_y, active, x, y);
+        end
+    endtask
+
     task automatic check_pos(input int x, input int y, input string what);
         if (uut.blkpos_x !== x || uut.blkpos_y !== y) begin
             errors++;
@@ -74,6 +98,14 @@ module game_top_tb;
         release uut.cam_x;
         release uut.vel_y;
         release uut.on_ground;
+    endtask
+
+    // Sets the health directly, to test running out without taking every hit.
+    // Only the testbench does this; the game cannot.
+    task set_health(input int h);
+        force uut.health = h;
+        #1;
+        release uut.health;
     endtask
 
     task automatic check_cam(input int c, input string what);
@@ -103,6 +135,7 @@ module game_top_tb;
 
     initial begin
         check_pos(40, 358, "power-up position");
+        check_int(uut.health, 100, "power-up health");
 
         // Let the clock wizards lock before measuring anything
         #200us;
@@ -143,10 +176,118 @@ module game_top_tb;
         check_pos(20, 358, "back on the floor");
         if (uut.on_ground !== 1'b1) fail("not on the ground after landing");
 
+        // ---- Facing and firing ----
+        // The twins last walked left, so they face left. A projectile appears just
+        // left of them (20 - 8 = 12), level with their middle (358 + 12 = 370),
+        // and vanishes on the next tick at the left end of the level.
+        // Holding the button down does not fire again once it has gone.
+        check_int(uut.facing_left, 1, "facing left after walking left");
+        btn_c = 1;
+        @(negedge uut.gameclk);
+        check_bullet(1, 12, 370, "fired left");
+        @(negedge uut.gameclk);
+        check_int(uut.bullet_active, 0, "projectile gone at the left end");
+        @(negedge uut.gameclk);
+        check_int(uut.bullet_active, 0, "holding the button does not fire again");
+        btn_c = 0;
+
+        // One step right turns the twins round
+        hold(RIGHT, 1);
+        check_pos(24, 358, "one step right");
+        check_int(uut.facing_left, 0, "facing right");
+
+        // Facing right, the projectile starts at 24 + 32 = 56 and flies 16 pixels
+        // per tick. A second press while it is in flight is ignored.
+        hold(CENTRE, 1);
+        check_bullet(1, 56, 370, "fired right");
+        repeat (1) @(negedge uut.gameclk);
+        hold(CENTRE, 1);
+        check_bullet(1, 88, 370, "only one projectile at a time");
+
+        // ---- Enemies ----
+        // The enemy is at x 200-231, y 358-389, in the BOTTOM half only, but the
+        // projectile is in both halves, so it hits. It overlaps once its x passes
+        // 192, at x 200: 7 ticks after 88.
+        repeat (6) @(negedge uut.gameclk);
+        check_bullet(1, 184, 370, "about to hit the enemy");
+        repeat (1) @(negedge uut.gameclk);
+        check_int(uut.bullet_active, 0, "projectile stopped by the enemy");
+        check_int(uut.enemy_hit, 1, "enemy hit once");
+        check_int(uut.enemy_alive, 1, "enemy survives one hit");
+
+        // Walking into the enemy: touching starts at x 172 (172 + 32 > 200), and
+        // the hit lands on the next tick: 20 damage, half a second of
+        // invulnerability, a knockback of 8 pixels away from the enemy, and a hop
+        // of 6 pixels. The top twin is hurt too, though nothing touches it.
+        hold(RIGHT, 38);
+        check_pos(164, 352, "knocked back on the first tick");
+        check_int(uut.health, 80, "20 damage");
+        check_int(uut.invul, 30, "invulnerable");
+
+        // The knockback lasts 8 ticks in all, 64 pixels, whatever the buttons say.
+        // Meanwhile the twins blink: hidden when bit 2 of the invulnerability
+        // count is 0, such as at 27.
+        check_int(uut.blk_visible, 1, "visible when first hit");
+        hold(RIGHT, 3);
+        check_int(uut.blk_visible, 0, "blinking");
+        hold(RIGHT, 4);
+        check_int(uut.blkpos_x, 108, "knockback over");
+        check_int(uut.knock, 0, "knockback counter at 0");
+
+        // Walking back in while invulnerable does no damage. 17 ticks walk from 108
+        // to 176, overlapping the enemy since 172; by then the hop has landed.
+        hold(RIGHT, 17);
+        check_pos(176, 358, "standing in the enemy");
+        check_int(uut.health, 80, "no damage while invulnerable");
+
+        // Invulnerability ends 30 ticks after the hit, and standing in the enemy,
+        // the next hit lands straight away, knocking the twins left again
+        repeat (6) @(negedge uut.gameclk);
+        check_int(uut.health, 80, "invulnerable until the end");
+        repeat (1) @(negedge uut.gameclk);
+        check_int(uut.health, 60, "hit again when invulnerability ends");
+        check_pos(168, 352, "knocked back again");
+
+        // Wait for the knockback and invulnerability to end: 64 pixels left, to 112
+        repeat (40) @(negedge uut.gameclk);
+        check_pos(112, 358, "after the second knockback");
+
+        // With 20 health left, the next hit would leave 0, so the level restarts:
+        // everything back to the start, the enemy unhurt, and full health. 15
+        // ticks walk to x 172, touching the enemy; the hit lands on the 16th.
+        set_health(20);
+        hold(RIGHT, 15);
+        check_pos(172, 358, "touching the enemy with 20 health");
+        check_int(uut.health, 20, "not hit yet");
+        hold(RIGHT, 1);
+        check_int(uut.health, 100, "full health after the restart");
+        check_pos(40, 358, "restarted at the start");
+        check_cam(0, "camera after the restart");
+        check_int(uut.facing_left, 0, "facing right after the restart");
+        check_int(uut.enemy_alive, 1, "enemy alive after the restart");
+        check_int(uut.enemy_hit, 0, "enemy unhurt after the restart");
+        check_int(uut.invul, 0, "not invulnerable after the restart");
+        check_int(uut.bullet_active, 0, "no projectile after the restart");
+
+        // Two hits kill the enemy. From x 40 a projectile starts at 72 and reaches
+        // the enemy at x 200 eight ticks later.
+        hold(CENTRE, 1);
+        repeat (8) @(negedge uut.gameclk);
+        check_int(uut.enemy_hit, 1, "enemy hit once, from the start");
+        check_int(uut.enemy_alive, 1, "enemy still alive");
+        hold(CENTRE, 1);
+        repeat (8) @(negedge uut.gameclk);
+        check_int(uut.enemy_alive, 0, "enemy killed by the second hit");
+        check_int(uut.bullet_active, 0, "projectile used up on the enemy");
+
+        // Back to x 20 for the platform tests
+        press(LEFT, 5); check_pos(20, 358, "back to x 20");
+
         // Walk under platform 0 (top half, x 300-459, top edge 280) and jump onto it.
         // The twins stop at 280 - 32 = 248 in BOTH halves, so the bottom twin
         // stands on thin air.
         press(RIGHT, 85); check_pos(360, 358, "under platform 0");
+        check_int(uut.health, 100, "a dead enemy does no damage");
         press(UP, 1);
         repeat (40) @(negedge uut.gameclk);
         check_pos(360, 248, "landed on platform 0");
@@ -168,6 +309,15 @@ module game_top_tb;
         teleport(900, 358, 52);
         press(RIGHT, 25); check_pos(1000, 358, "walked to x 1000");
         check_cam(1000 - 848, "camera following");
+
+        // A projectile flies one screen width, 1280 pixels, then disappears: after
+        // 79 moves of 16 pixels it is still flying, and the 80th ends it
+        hold(CENTRE, 1);
+        check_bullet(1, 1032, 370, "fired at x 1000");
+        repeat (79) @(negedge uut.gameclk);
+        check_bullet(1, 1032 + 16 * 79, 370, "still flying after 1264 pixels");
+        repeat (1) @(negedge uut.gameclk);
+        check_int(uut.bullet_active, 0, "gone after one screen width");
 
         // Wall 1 is in the TOP half, and stops the twins just the same
         press(RIGHT, 250); check_pos(1768, 358, "stopped by wall 1");
@@ -194,22 +344,24 @@ module game_top_tb;
         repeat (40) @(negedge uut.gameclk);
         check_pos(760, 188, "standing on wall 0");
 
-        // Centre button returns to the start, even with a direction held
-        press(CENTRE | RIGHT, 1); check_pos(40, 358, "centre button");
-
-        // Pixels reaching the outputs, in raster order within one frame
+        // Pixels reaching the outputs, in raster order within one frame. The twins
+        // are on top of wall 0 at (760,188), with full health and the enemy dead.
         check_pixel(5, 5, 12'hFFF, "border");
         check_pixel(32, 32, 12'h348, "background dot");
         check_pixel(100, 100, 12'h125, "background");
+        check_pixel(770, 200, 12'hF80, "top twin");
         check_pixel(640, 205, 12'h125, "no platform 1 in the top half");
         check_pixel(380, 285, 12'hAAA, "platform 0 in the top half");
         check_pixel(770, 300, 12'h125, "no wall 0 in the top half");
-        check_pixel(50, 370, 12'hF80, "top twin");
         check_pixel(640, 400, 12'hFFF, "divider");
+        check_pixel(21, 421, 12'hCCC, "health bar outline");
+        check_pixel(30, 430, 12'h2C2, "health bar, full");
+        check_pixel(221, 430, 12'h2C2, "health bar, last pixel of full health");
+        check_pixel(770, 600, 12'hF80, "bottom twin");
         check_pixel(640, 605, 12'hAAA, "platform 1 in the bottom half");
         check_pixel(380, 685, 12'h125, "no platform 0 in the bottom half");
         check_pixel(770, 700, 12'h852, "wall 0 in the bottom half");
-        check_pixel(50, 770, 12'hF80, "bottom twin");
+        check_pixel(210, 770, 12'h125, "dead enemy not drawn");
 
         // Blanking is applied at the top level too
         wait (uut.u_vga.hcount == 100);

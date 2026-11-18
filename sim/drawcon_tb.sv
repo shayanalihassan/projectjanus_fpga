@@ -1,12 +1,20 @@
 `timescale 1ns / 1ps
 
 // drawcon_tb: sweeps every pixel on the screen for several block and camera
-// positions and checks the colour against an independent model. Needs no IP.
+// positions, projectiles, enemy states and health values, and checks the colour
+// against an independent model. Needs no IP.
 module drawcon_tb;
 
     logic [11:0] blkpos_x = 0;
     logic [9:0]  blkpos_y = 0;
+    logic        blk_visible = 1;
     logic [11:0] cam_x = 0;
+    logic        bullet_active = 0;
+    logic [11:0] bullet_x = 0;
+    logic [9:0]  bullet_y = 0;
+    logic [0:0]  enemy_alive = 1;
+    logic [0:0]  enemy_hit = 0;
+    logic [6:0]  health = 100;
     logic [10:0] draw_x = 0;
     logic [9:0]  draw_y = 0;
     logic [3:0]  r, g, b;
@@ -14,7 +22,14 @@ module drawcon_tb;
     drawcon uut (
         .blkpos_x(blkpos_x),
         .blkpos_y(blkpos_y),
+        .blk_visible(blk_visible),
         .cam_x(cam_x),
+        .bullet_active(bullet_active),
+        .bullet_x(bullet_x),
+        .bullet_y(bullet_y),
+        .enemy_alive(enemy_alive),
+        .enemy_hit(enemy_hit),
+        .health(health),
         .draw_x(draw_x),
         .draw_y(draw_y),
         .r(r),
@@ -54,13 +69,25 @@ module drawcon_tb;
             return (wx >= 1800 && wx < 1824 && hy >= 240);
     endfunction
 
+    // The enemy: 32 x 32 at x 200, y 358, in the bottom half only
+    function automatic bit enemy_at(input int wx, input int y, input int hy);
+        return y >= 400 && wx >= 200 && wx < 232 && hy >= 358 && hy < 390;
+    endfunction
+
+    // The sweeps below use whatever projectile, enemy, health and blinking
+    // state is set before calling them
     task automatic sweep(input int bx, input int by, input int cam);
         int blk_pixels = 0;
+        int blk_hidden = 0;   // twin pixels covered by the health bar
         int plat_pixels = 0;
         int wall_pixels = 0;
         int dot_pixels = 0;
+        int bullet_pixels = 0;
+        int enemy_pixels = 0;
+        int hud_pixels = 0;
         int hy, wx;
-        bit in_blk, in_frame, in_wall, in_plat, in_dot;
+        bit in_blk, in_frame, in_wall, in_plat, in_dot, in_bullet, in_enemy;
+        bit in_hud, in_hud_inner;
         logic [11:0] expected;
 
         blkpos_x = bx;
@@ -78,11 +105,30 @@ module drawcon_tb;
                 in_wall  = wall_at(wx, y, hy);
                 in_plat  = platform_at(wx, y, hy);
                 in_dot   = (wx % 64 == 32 || wx % 64 == 33) && (hy % 64 == 32 || hy % 64 == 33);
-                if (in_blk) begin
+                in_bullet = bullet_active && wx >= bullet_x && wx < bullet_x + 8 &&
+                            hy >= bullet_y && hy < bullet_y + 8;
+                in_enemy  = enemy_alive && enemy_at(wx, y, hy);
+                // Health bar: screen x 20-223, half y 20-35, bottom half only,
+                // with a 2-pixel outline and 2 pixels per point of health inside
+                in_hud       = y >= 400 && x >= 20 && x < 224 && hy >= 20 && hy < 36;
+                in_hud_inner = x >= 22 && x < 222 && hy >= 22 && hy < 34;
+                if (in_blk && blk_visible && in_hud) blk_hidden++;
+                if (in_hud) begin
+                    if (!in_hud_inner)            expected = 12'hCCC;
+                    else if (x < 22 + 2 * health) expected = 12'h2C2;
+                    else                          expected = 12'h511;
+                    hud_pixels++;
+                end else if (in_blk && blk_visible) begin
                     expected = 12'hF80;
                     blk_pixels++;
                 end else if (in_frame) begin
                     expected = 12'hFFF;
+                end else if (in_bullet) begin
+                    expected = 12'hFE3;
+                    bullet_pixels++;
+                end else if (in_enemy) begin
+                    expected = enemy_hit ? 12'h800 : 12'hF00;
+                    enemy_pixels++;
                 end else if (in_wall) begin
                     expected = 12'h852;
                     wall_pixels++;
@@ -103,12 +149,14 @@ module drawcon_tb;
                 end
             end
         end
-        if (blk_pixels != 2 * 32 * 32) begin    // two twins
+        // Two whole twins, unless blinking or partly behind the health bar
+        if (blk_pixels != (blk_visible ? 2 * 32 * 32 - blk_hidden : 0)) begin
             errors++;
             $display("FAIL block (%0d,%0d) camera %0d: %0d block pixels", bx, by, cam, blk_pixels);
         end
-        $display("drawcon_tb: block (%0d,%0d) camera %0d: %0d block, %0d wall, %0d platform, %0d dot pixels",
-                 bx, by, cam, blk_pixels, wall_pixels, plat_pixels, dot_pixels);
+        $display("drawcon_tb: block (%0d,%0d) camera %0d: %0d block, %0d wall, %0d platform, %0d dot, %0d projectile, %0d enemy, %0d health bar pixels",
+                 bx, by, cam, blk_pixels, wall_pixels, plat_pixels, dot_pixels,
+                 bullet_pixels, enemy_pixels, hud_pixels);
     endtask
 
     initial begin
@@ -119,6 +167,24 @@ module drawcon_tb;
         sweep(760, 188, 0);      // standing on wall 0
         sweep(1500, 100, 1000);  // camera part-way along the level
         sweep(3796, 358, 2560);  // right end of the level
+
+        // In combat: the projectile in front of the enemy, which has been shot
+        // once (darker red), and 40 health left
+        bullet_active = 1;
+        bullet_x      = 210;
+        bullet_y      = 365;
+        enemy_hit     = 1;
+        health        = 40;
+        sweep(150, 358, 0);
+
+        // The twins blinking, the enemy dead, no health left, and the projectile
+        // partly behind the right side of the frame
+        blk_visible = 0;
+        enemy_alive = 0;
+        health      = 0;
+        bullet_x    = 1266;
+        bullet_y    = 100;
+        sweep(40, 358, 0);
 
         if (errors == 0)
             $display("drawcon_tb: PASS");

@@ -116,13 +116,14 @@ struct Rect {
     int x0 = kWidth, y0 = kHeight, x1 = -1, y1 = -1;
 };
 
-// Finds the bounding box of the orange block in the picture. Only the top half
-// is searched, so this finds the top twin; the bottom twin is 400 lines lower.
-Rect find_block(const uint32_t* fb) {
+// Finds the bounding box of everything of one colour in one half of the
+// picture, with y measured inside that half
+Rect find_colour(const uint32_t* fb, uint32_t colour, bool bottom) {
     Rect r;
+    const int first = bottom ? kHeight / 2 : 0;
     for (int y = 0; y < kHeight / 2; y++) {
         for (int x = 0; x < kWidth; x++) {
-            if (fb[y * kWidth + x] == 0xFFFF8800u) {
+            if (fb[(first + y) * kWidth + x] == colour) {
                 if (x < r.x0) r.x0 = x;
                 if (y < r.y0) r.y0 = y;
                 if (x > r.x1) r.x1 = x;
@@ -131,6 +132,12 @@ Rect find_block(const uint32_t* fb) {
         }
     }
     return r;
+}
+
+// Finds the bounding box of the orange block in the picture. Only the top half
+// is searched, so this finds the top twin; the bottom twin is 400 lines lower.
+Rect find_block(const uint32_t* fb) {
+    return find_colour(fb, 0xFFFF8800u, false);
 }
 
 // Sends real key events through the same path as playing, and checks the picture
@@ -180,6 +187,16 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     std::printf("border %08X, background %08X\n", corner, middle);
     if (corner != 0xFFFFFFFFu || middle != 0xFF112255u) errors++;
 
+    // The health bar is full, in the top-left corner of the bottom half, and the
+    // first enemy (x 600) is red, in the bottom half only
+    const uint32_t health = sim.framebuffer()[430 * kWidth + 30];
+    const uint32_t enemy = sim.framebuffer()[770 * kWidth + 610];
+    const uint32_t no_enemy = sim.framebuffer()[370 * kWidth + 610];
+    const bool hud_ok = health == 0xFF22CC22u && enemy == 0xFFFF0000u && no_enemy != 0xFFFF0000u;
+    std::printf("%-12s health bar %08X, enemy %08X, above it %08X %s\n", "start", health, enemy,
+                no_enemy, hud_ok ? "ok" : "FAIL");
+    if (!hud_ok) errors++;
+
     const auto moved = [&](SDL_Keycode key, const char* name, int dx, int dy) {
         const Rect before = find_block(sim.framebuffer());
         hold(key, 10);
@@ -196,19 +213,39 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     moved(SDLK_RIGHT, "right arrow", 1, 0);
     moved(SDLK_LEFT, "left arrow", -1, 0);
 
-    hold(SDLK_SPACE, 2);
-    expect("spacebar", 40, 358);
+    // Turn right, then the spacebar fires: an 8 x 8 yellow projectile appears to
+    // the right of the twins, in both halves, level with their middle. The game
+    // tick can fall partway through drawing a frame, so the bottom half may show
+    // the projectile one tick (16 pixels) further on than the top half.
+    hold(SDLK_RIGHT, 1);
+    push_key(SDLK_SPACE, true);
+    advance(3);
+    push_key(SDLK_SPACE, false);
+    const Rect twin = find_block(sim.framebuffer());
+    const Rect top_shot = find_colour(sim.framebuffer(), 0xFFFFEE33u, false);
+    const Rect bottom_shot = find_colour(sim.framebuffer(), 0xFFFFEE33u, true);
+    const int apart = bottom_shot.x0 - top_shot.x0;
+    const bool shot_ok = top_shot.x1 - top_shot.x0 == 7 && top_shot.y1 - top_shot.y0 == 7 &&
+                         bottom_shot.x1 - bottom_shot.x0 == 7 && bottom_shot.y1 - bottom_shot.y0 == 7 &&
+                         top_shot.x0 > twin.x1 && top_shot.y0 == twin.y0 + 12 &&
+                         bottom_shot.y0 == top_shot.y0 && (apart == 0 || apart == 16);
+    std::printf("%-12s projectile at (%d,%d) and (%d,%d) in the halves, twin right edge %d %s\n",
+                "spacebar", top_shot.x0, top_shot.y0, bottom_shot.x0, bottom_shot.y0, twin.x1,
+                shot_ok ? "ok" : "FAIL");
+    if (!shot_ok) errors++;
+    advance(3);
 
     // Up jumps: a few frames later the twins are well above the floor...
+    const Rect before_jump = find_block(sim.framebuffer());
     hold(SDLK_UP, 2);
     const Rect jumping = find_block(sim.framebuffer());
     const bool in_air = jumping.y0 < 340;
     std::printf("%-12s block at y=%d, floor is y=358 %s\n", "jump", jumping.y0, in_air ? "ok" : "FAIL");
     if (!in_air) errors++;
 
-    // ...and gravity brings them back down onto the floor
+    // ...and gravity brings them back down onto the floor, where they started
     advance(60);
-    expect("landed", 40, 358);
+    expect("landed", before_jump.x0, 358);
 
     hold(SDLK_LEFT, 180);
     expect("left limit", 12, 358);

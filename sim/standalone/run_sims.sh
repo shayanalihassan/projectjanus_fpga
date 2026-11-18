@@ -25,7 +25,8 @@ run game_top_tb "$src/vga_out.sv" "$src/level_pkg.sv" "$src/drawcon.sv" "$src/ga
 run frame_dump_tb "$src/vga_out.sv" "$src/level_pkg.sv" "$src/drawcon.sv" "$src/game_top.sv" \
     "$here/ip_stubs.sv" "$here/frame_dump_tb.sv"
 
-python3 "$here/ppm_to_png.py" "$out/frame_start.ppm" "$out/frame_start.png"
-python3 "$here/ppm_to_png.py" "$out/frame_moved.ppm" "$out/frame_moved.png"
+for frame in start combat hurt moved; do
+    python3 "$here/ppm_to_png.py" "$out/frame_$frame.ppm" "$out/frame_$frame.png"
+done
 rm -f "$out"/*.ppm
 echo "Frames saved in $out"

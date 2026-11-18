@@ -1,7 +1,8 @@
 `timescale 1ns / 1ps
 
-// frame_dump_tb: captures what a monitor would see into image files, with the
-// block first at its starting position and then after being moved.
+// frame_dump_tb: captures what a monitor would see into image files: the start
+// of the level, a projectile in flight, a hit from the enemy, and the twins
+// after moving.
 module frame_dump_tb;
 
     logic clk = 1'b0;
@@ -27,7 +28,12 @@ module frame_dump_tb;
 
     // Writes one frame as a plain-text PPM image, 4 bits per channel. A frame's
     // visible lines all fall between the end of one vsync pulse and the next.
-    task automatic dump_frame(input int fd);
+    // The game is paused while the frame is drawn: with the fast test clock
+    // there would otherwise be thousands of game ticks during one frame.
+    task automatic dump_frame(input string name);
+        int fd;
+        fd = $fopen(name, "w");
+        force uut.gameclk = 1'b0;
         @(negedge vsync);
         $fwrite(fd, "P3\n1280 800\n15\n");
         while (!vsync) begin
@@ -35,28 +41,43 @@ module frame_dump_tb;
             if (uut.u_vga.visible)
                 $fwrite(fd, "%0d %0d %0d\n", pix_r, pix_g, pix_b);
         end
+        release uut.gameclk;
+        $fclose(fd);
     endtask
 
-    int fd;
+    task automatic ticks(input int n);
+        repeat (n) @(negedge uut.gameclk);
+    endtask
 
     initial begin
-        fd = $fopen("frame_start.ppm", "w");
-        dump_frame(fd);
-        $fclose(fd);
+        dump_frame("frame_start.ppm");
 
-        // Move right and up while the next frame is being prepared
-        @(negedge uut.gameclk);
+        // Fire right from the start, and capture the projectile in flight
+        ticks(1);
+        btn_c = 1;
+        ticks(1);
+        btn_c = 0;
+        ticks(4);
+        dump_frame("frame_combat.ppm");
+
+        // Let it hit the enemy, then walk into the enemy: the hit lands on the
+        // 34th tick. Capture two ticks into the knockback.
+        ticks(10);
+        btn_r = 1;
+        ticks(36);
+        btn_r = 0;
+        dump_frame("frame_hurt.ppm");
+
+        // Once the knockback is over, move right and up
+        ticks(40);
         btn_r = 1;
         btn_u = 1;
-        repeat (100) @(negedge uut.gameclk);
+        ticks(100);
         btn_r = 0;
         btn_u = 0;
+        dump_frame("frame_moved.ppm");
 
-        fd = $fopen("frame_moved.ppm", "w");
-        dump_frame(fd);
-        $fclose(fd);
-
-        $display("frame_dump_tb: wrote frame_start.ppm and frame_moved.ppm");
+        $display("frame_dump_tb: wrote frame_start, frame_combat, frame_hurt and frame_moved");
         $finish;
     end
 
