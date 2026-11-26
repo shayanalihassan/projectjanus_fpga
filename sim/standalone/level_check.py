@@ -28,7 +28,8 @@ import sys
 from collections import deque
 
 # --- Copied from game_top.sv ------------------------------------------------
-BORDER, BLK, HALF_H = 10, 32, 400
+BORDER, BLK, HALF_H = 10, 64, 400   # BLK_SIZE: twins drawn twice as big
+ENEMY = 64                                    # ENEMY_W and ENEMY_H in level_pkg.sv
 X_STEP = 4                                    # walking speed, pixels per tick
 GRAVITY, JUMP_V, MAX_FALL = 1, 15, 12         # pixels per tick (per tick)
 X_START = 40
@@ -118,9 +119,9 @@ def main():
 
     for j, (half, ex, ey, note) in enumerate(ENEMIES):
         in_half = [s for s in SOLIDS if s[1] in (half, 2)]
-        standing = ey + 32 == HALF_H - BORDER or any(
-            y0 == ey + 32 and x0 < ex + 32 and x1 > ex for (_, _, x0, y0, x1, y1, _) in in_half)
-        inside = any(x0 < ex + 32 and x1 > ex and y0 < ey + 32 and y1 > ey for (_, _, x0, y0, x1, y1, _) in in_half)
+        standing = ey + ENEMY == HALF_H - BORDER or any(
+            y0 == ey + ENEMY and x0 < ex + ENEMY and x1 > ex for (_, _, x0, y0, x1, y1, _) in in_half)
+        inside = any(x0 < ex + ENEMY and x1 > ex and y0 < ey + ENEMY and y1 > ey for (_, _, x0, y0, x1, y1, _) in in_half)
         if not standing:
             errors.append(f"enemy {j} ({note}) is not standing on anything")
         if inside:

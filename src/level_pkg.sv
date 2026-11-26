@@ -71,7 +71,7 @@ package level_pkg;
             // Region 2: the crater (1280-2559)
              4: return rect(WALL,     BOTH,   1320, 280,  48, 110);   // crater rim
              5: return rect(WALL,     TOP,    1520,  10, 160, 290);   // crater overhang
-             6: return rect(PLATFORM, BOTTOM, 1720, 300,  96,  16);   // crater step 1
+             6: return rect(PLATFORM, BOTTOM, 1780, 300,  96,  16);   // crater step 1
              7: return rect(PLATFORM, TOP,    1860, 230,  96,  16);   // crater step 2
              8: return rect(PLATFORM, BOTTOM, 2000, 160,  96,  16);   // crater step 3
              9: return rect(WALL,     TOP,    2160, 130,  40, 260);   // crater exit wall
@@ -92,7 +92,7 @@ package level_pkg;
             22: return rect(PLATFORM, TOP,    4268,  90,  64,  16);   // stair 5
             23: return rect(WALL,     BOTH,   4380,  90,  32, 300);   // great wall
             24: return rect(WALL,     TOP,    4560,  10, 140, 300);   // tunnel ceiling
-            25: return rect(PLATFORM, TOP,    4780, 300,  64,  16);   // step out of the tunnel
+            25: return rect(PLATFORM, TOP,    4800, 300,  64,  16);   // step out of the tunnel
             26: return rect(WALL,     BOTTOM, 4880, 240,  40, 150);   // ruined tower 1
             27: return rect(WALL,     TOP,    4980, 270,  40, 120);   // ruined tower 2
             // Region 5: the arena (5120-6399)
@@ -119,7 +119,7 @@ package level_pkg;
              1: return at(TOP,     1060, 326);   // under the other half's low ceiling
             // Region 2: the crater (1280-2559)
              2: return at(BOTTOM,  1440, 326);   // crater floor
-             3: return at(BOTTOM,  1620, 326);   // under the other half's overhang
+             3: return at(BOTTOM,  1600, 326);   // under the other half's overhang
              4: return at(TOP,     1892, 166);   // guarding crater step 2
              5: return at(TOP,     2300, 326);   // where you land
             // Region 3: the large building (2560-3839)
