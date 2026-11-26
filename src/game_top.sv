@@ -16,6 +16,9 @@
 // NUM_BULLETS at once. The twins share one health bar: touching an enemy in
 // EITHER half costs health, knocks them back and makes them briefly
 // invulnerable. Two hits kill an enemy. Running out of health restarts the level.
+//
+// The twins, enemies and projectiles are drawn as animated sprites; this module
+// works out which animation frame each one shows.
 module game_top #(
     // Half-period of the game clock, in cycles of the 5 MHz clock:
     // 5 MHz / (2 * 41667) = 59.9995 Hz. Testbenches override this so that they
@@ -41,12 +44,12 @@ module game_top #(
     localparam int SCREEN_H = 800;
     localparam int HALF_H   = SCREEN_H / 2;   // 400: the twins move within one half
     localparam int BORDER   = 10;
-    localparam int BLK_SIZE = 32;
+    localparam int BLK_SIZE = 64;   // the twins' size: a 32 x 32 picture drawn twice as big
 
     // Horizontal movement, in level positions (13 bits, for a level up to 8191
     // wide): the block's left edge must stay inside the white frame at both ends
     localparam logic [12:0] X_MIN    = BORDER;
-    localparam logic [12:0] X_MAX    = LEVEL_W - BORDER - BLK_SIZE;   // 6358
+    localparam logic [12:0] X_MAX    = LEVEL_W - BORDER - BLK_SIZE;   // 6326
     localparam logic [12:0] X_STEP   = 4;
 
     // Camera: the level position shown at the left edge of the screen
@@ -56,7 +59,7 @@ module game_top #(
 
     // Vertical movement, in pixels inside a half. These are signed ints because
     // the next position can briefly be above the top of the screen (negative).
-    localparam int FLOOR_Y  = HALF_H - BORDER - BLK_SIZE;   // 358: standing on the floor
+    localparam int FLOOR_Y  = HALF_H - BORDER - BLK_SIZE;   // 326: standing on the floor
     localparam int CEIL_Y   = BORDER;                       // 10: head touching the top
     localparam int GRAVITY  = 1;    // added to the falling speed every tick
     localparam int JUMP_V   = 15;   // upward speed at the start of a jump
@@ -79,6 +82,19 @@ module game_top #(
     localparam int BULLET_SIZE  = 8;     // a square, this many pixels across
     localparam int BULLET_SPEED = 16;    // pixels per tick
     localparam int BULLET_RANGE = 960;   // disappears after this distance: 3/4 of a screen
+
+    // Sprite animation. The frame numbers are where each animation starts in
+    // sprites/player.mem, as listed in sprites/player.txt.
+    localparam int PAST_IDLE    = 0;    // 4 frames
+    localparam int PAST_RUN     = 4;    // 6 frames
+    localparam int PAST_SHOOT   = 10;   // 3 frames
+    localparam int PAST_JUMP    = 13;   // 1 frame
+    localparam int FUTURE_IDLE  = 14;   // 4 frames
+    localparam int FUTURE_RUN   = 18;   // 6 frames
+    localparam int FUTURE_SHOOT = 24;   // 2 frames
+    localparam int FUTURE_JUMP  = 26;   // 1 frame
+    localparam int ANIM_TICKS   = 5;    // a new frame every 5 ticks: 12 frames a second
+    localparam int SHOOT_TICKS  = 12;   // the shooting pose lasts 0.2 s after firing
 
     logic clk_buf, pixclk, slowclk;
     logic [3:0] draw_r, draw_g, draw_b;
@@ -109,11 +125,11 @@ module game_top #(
     // ---------------------------------------------------------------------
     // Game state: one position and one vertical speed, shared by both twins
     // ---------------------------------------------------------------------
-    logic [12:0]       blkpos_x  = X_START;   // position in the level
-    logic [9:0]        blkpos_y  = Y_START;
+    logic [12:0]       blkpos_x /*verilator public_flat_rd*/  = X_START;   // position in the level
+    logic [9:0]        blkpos_y /*verilator public_flat_rd*/  = Y_START;
     logic signed [7:0] vel_y     = 8'sd0;   // pixels per tick, positive = down
     logic              on_ground = 1'b1;    // standing on the floor or a solid
-    logic [12:0]       cam_x     = 13'd0;   // level position at the left of the screen
+    logic [12:0]       cam_x /*verilator public_flat_rd*/     = 13'd0;   // level position at the left of the screen
     logic              facing_left = 1'b0;  // the last direction walked
 
     // Health, shared by the twins
@@ -385,6 +401,52 @@ module game_top #(
         end
     end
 
+    // ---------------------------------------------------------------------
+    // Sprite animation
+    // ---------------------------------------------------------------------
+    // anim_step counts 0-11, one step every ANIM_TICKS ticks. 12 is a multiple
+    // of every animation's length (4, 6, 3, 2 and 1 frames), so each one loops
+    // evenly. anim_tick counts every tick, for the projectiles' faster animation.
+    logic [2:0] anim_div    = 3'd0;
+    logic [3:0] anim_step   = 4'd0;
+    logic [7:0] anim_tick   = 8'd0;
+    logic [3:0] shoot_timer = 4'd0;   // ticks left of the shooting pose
+
+    always_ff @(posedge gameclk) begin
+        anim_tick <= anim_tick + 8'd1;
+        if (anim_div == ANIM_TICKS - 1) begin
+            anim_div  <= 3'd0;
+            anim_step <= (anim_step == 4'd11) ? 4'd0 : anim_step + 4'd1;
+        end else begin
+            anim_div <= anim_div + 3'd1;
+        end
+        if (fired)                  shoot_timer <= SHOOT_TICKS;
+        else if (shoot_timer != 0)  shoot_timer <= shoot_timer - 4'd1;
+    end
+
+    // Which picture each twin shows: in the air, shooting, running or standing
+    logic [4:0] past_frame, future_frame;
+    always_comb begin
+        if (!on_ground) begin
+            past_frame   = PAST_JUMP;
+            future_frame = FUTURE_JUMP;
+        end else if (shoot_timer != 4'd0) begin
+            past_frame   = PAST_SHOOT + anim_step % 3;
+            future_frame = FUTURE_SHOOT + anim_step % 2;
+        end else if (btn_l || btn_r) begin
+            past_frame   = PAST_RUN + anim_step % 6;
+            future_frame = FUTURE_RUN + anim_step % 6;
+        end else begin
+            past_frame   = PAST_IDLE + anim_step % 4;
+            future_frame = FUTURE_IDLE + anim_step % 4;
+        end
+    end
+
+    logic [1:0] enemy_frame;    // enemies: 4 frames, one per animation step
+    logic [2:0] bullet_frame;   // projectiles: 8 frames, one every 2 ticks
+    assign enemy_frame  = anim_step[1:0];
+    assign bullet_frame = anim_tick[3:1];
+
     // The twins blink while invulnerable: 4 ticks on, 4 ticks off
     logic blk_visible;
     assign blk_visible = (invul == 6'd0) || invul[2];
@@ -395,11 +457,18 @@ module game_top #(
         .NUM_BULLETS(NUM_BULLETS),
         .BULLET_SIZE(BULLET_SIZE)
     ) u_drawcon (
+        .clk(pixclk),
         .blkpos_x(blkpos_x),
         .blkpos_y(blkpos_y),
         .blk_visible(blk_visible),
+        .facing_left(facing_left),
+        .past_frame(past_frame),
+        .future_frame(future_frame),
+        .enemy_frame(enemy_frame),
+        .bullet_frame(bullet_frame),
         .cam_x(cam_x),
         .bullet_active(bullet_active),
+        .bullet_left(bullet_left),
         .bullet_x(bullet_x),
         .bullet_y(bullet_y),
         .enemy_alive(enemy_alive),

@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // drawcon: decides the colour of the pixel at (draw_x, draw_y) given the
-// position of the twins and the camera. Purely combinational.
+// position of the twins and the camera.
 //
 // The screen is split into a top half and a bottom half, 1280 x 400 each. The
 // twins share one position (blkpos_x, blkpos_y): x is a position in the level,
@@ -15,17 +15,36 @@
 //
 // The projectiles are drawn in both halves, like the twins. The health bar is
 // fixed to the screen, in the top-left corner of the bottom half.
+//
+// The twins, enemies and projectiles are sprites: pictures stored in block RAM
+// (sprite_rom), made from the art in sprites/art by sprites/sprite_convert.py.
+// The top half is the past and the bottom half the future, so the twins and
+// the enemies each have a past look and a future look.
+//
+// A block RAM gives its answer one clock cycle after it is asked, so for each
+// sprite the address is worked out for the NEXT pixel (one to the right), and
+// registered together with whether that pixel is inside the sprite. The
+// answers then line up with the pixel being drawn. Everything else here is
+// combinational, as before. The only pixel this cannot get right is the first
+// of each row, which is always under the white frame.
 module drawcon #(
     parameter int BORDER      = 10,
     parameter int BLK_SIZE    = 32,
     parameter int NUM_BULLETS = 10,
     parameter int BULLET_SIZE = 8
 ) (
+    input  logic        clk,             // the pixel clock, for the sprite memories
     input  logic [12:0] blkpos_x,
     input  logic [9:0]  blkpos_y,
     input  logic        blk_visible,     // 0 while the twins blink
+    input  logic        facing_left,     // flip the twins' sprites
+    input  logic [4:0]  past_frame,      // which picture the past twin shows (sprites/player.txt)
+    input  logic [4:0]  future_frame,    // which picture the future twin shows
+    input  logic [1:0]  enemy_frame,     // enemies' animation step, 0-3
+    input  logic [2:0]  bullet_frame,    // projectiles' animation step, 0-7
     input  logic [12:0] cam_x,
     input  logic [NUM_BULLETS-1:0]       bullet_active,
+    input  logic [NUM_BULLETS-1:0]       bullet_left,     // flying left: flip the sprite
     input  logic [NUM_BULLETS-1:0][12:0] bullet_x,
     input  logic [NUM_BULLETS-1:0][9:0]  bullet_y,
     input  logic [level_pkg::NUM_ENEMY-1:0] enemy_alive,
@@ -42,6 +61,9 @@ module drawcon #(
 
     localparam int SCREEN_W = 1280;
     localparam logic [9:0] HALF_H = 10'd400;   // each half is 1280 x 400
+    localparam int PAST_HALF = TOP;            // the top half shows the past
+
+    localparam logic [11:0] TRANSPARENT = 12'hF0F;   // sprite pixels never drawn
 
     // Which half is being drawn, and the y position inside that half (0-399).
     // Both halves use the same coordinates, so the twins appear in the same spot.
@@ -54,8 +76,12 @@ module drawcon #(
     logic [12:0] world_x;
     assign world_x = draw_x + cam_x;
 
+    // The next pixel's position in the level: the sprite memories are asked
+    // for its colour now, and answer when it is drawn
+    logic [12:0] next_x;
+    assign next_x = world_x + 13'd1;
+
     logic [3:0] bg_r, bg_g, bg_b;
-    logic [3:0] blk_r, blk_g, blk_b;
 
     // Health bar: 2 pixels per point of health, inside a 2-pixel outline, in the
     // top-left corner of the bottom half. It is fixed on the screen, like the frame.
@@ -114,41 +140,146 @@ module drawcon #(
         assign on_plat[i] = here && !IS_WALL;
     end
 
-    // Enemies: red, darker once shot, each drawn only in its own half while alive
-    logic [NUM_ENEMY-1:0] on_enemy;
+    // ---------------------------------------------------------------------
+    // Sprites. Each one works the same way: for the next pixel, find which
+    // object (if any) covers it, and the row and column inside that object's
+    // picture; look up the colour; and register "inside" alongside, so both
+    // describe the pixel being drawn one cycle later.
+    // ---------------------------------------------------------------------
+
+    // The twins: 32 x 32 pictures drawn twice as big (64 x 64 on screen), the
+    // past twin in the past half and the future twin in the other. Mirrored
+    // when facing left. Twice as big: each picture pixel covers 2 x 2 screen
+    // pixels, so the position inside the picture is the screen offset / 2.
+    logic        tw_next;        // the next pixel is inside the twins
+    logic [4:0]  tw_col, tw_row; // and where inside their picture
+    logic [4:0]  tw_frame;
+    logic [14:0] tw_addr;
+    logic [11:0] tw_colour;
+    logic        tw_here;        // the pixel being drawn is inside the twins
+    logic [12:0] tw_dx;
+    logic [9:0]  tw_dy;
+
+    assign tw_dx    = next_x - blkpos_x;
+    assign tw_dy    = half_y - blkpos_y;
+    assign tw_next  = blk_visible && next_x >= blkpos_x && next_x < blkpos_x + BLK_SIZE &&
+                      half_y >= blkpos_y && half_y < blkpos_y + BLK_SIZE;
+    assign tw_col   = facing_left ? 5'd31 - tw_dx[5:1] : tw_dx[5:1];   // offset / 2
+    assign tw_row   = tw_dy[5:1];
+    assign tw_frame = (in_bottom == (PAST_HALF == BOTTOM)) ? past_frame : future_frame;
+    assign tw_addr  = {tw_frame, tw_row, tw_col};   // frame*1024 + row*32 + column
+
+    sprite_rom #(.WORDS(27648), .FILE("player.mem")) u_player_rom (
+        .clk(clk), .addr(tw_addr), .data(tw_colour));
+
+    always_ff @(posedge clk)
+        tw_here <= tw_next;
+
+    // Enemies: 32 x 32 pictures drawn twice as big, an alien knight in the
+    // future and a rival detective in the past. Each enemy is drawn only in
+    // its own half while alive, faces the twins, and is darker once it has been shot. One memory
+    // serves all of them, because enemies never overlap: the first one found
+    // at the next pixel is the one drawn.
+    logic [NUM_ENEMY-1:0] en_next_each;
     for (genvar i = 0; i < NUM_ENEMY; i++) begin : g_enemy
         localparam int X0     = enemy_x0(i);
         localparam int Y0     = enemy_y(i);
         localparam bit IN_BOT = enemy_half(i) == BOTTOM;
-        assign on_enemy[i] = enemy_alive[i] && in_bottom == IN_BOT &&
-                             world_x >= X0 && world_x < X0 + ENEMY_W &&
-                             half_y >= Y0 && half_y < Y0 + ENEMY_H;
+        assign en_next_each[i] = enemy_alive[i] && in_bottom == IN_BOT &&
+                                 next_x >= X0 && next_x < X0 + ENEMY_W &&
+                                 half_y >= Y0 && half_y < Y0 + ENEMY_H;
     end
 
-    // Projectiles: yellow squares, in both halves. One set of comparators per
-    // slot, combined into a single "is there a projectile here" signal.
-    logic [NUM_BULLETS-1:0] on_bullet;
-    for (genvar i = 0; i < NUM_BULLETS; i++) begin : g_bullet
-        assign on_bullet[i] = bullet_active[i] &&
-                              world_x >= bullet_x[i] && world_x < bullet_x[i] + BULLET_SIZE &&
-                              half_y >= bullet_y[i] && half_y < bullet_y[i] + BULLET_SIZE;
-    end
-
-    // Twins: orange block with its top-left corner at (blkpos_x, blkpos_y) in
-    // each half, hidden while blinking. The upper limits are exclusive so the
-    // block is exactly BLK_SIZE pixels wide.
+    int          en_dx, en_dy;   // the next pixel, relative to the chosen enemy
+    logic        en_flip, en_past, en_wounded;
     always_comb begin
-        if (blk_visible && world_x >= blkpos_x && world_x < blkpos_x + BLK_SIZE &&
-            half_y >= blkpos_y && half_y < blkpos_y + BLK_SIZE) begin
-            blk_r = 4'hF;
-            blk_g = 4'h8;
-            blk_b = 4'h0;
-        end else begin
-            blk_r = 4'h0;
-            blk_g = 4'h0;
-            blk_b = 4'h0;
+        en_dx      = 0;
+        en_dy      = 0;
+        en_flip    = 1'b0;
+        en_past    = 1'b0;
+        en_wounded = 1'b0;
+        for (int i = NUM_ENEMY - 1; i >= 0; i--) begin
+            if (en_next_each[i]) begin
+                en_dx      = next_x - enemy_x0(i);
+                en_dy      = half_y - enemy_y(i);
+                en_flip    = blkpos_x < enemy_x0(i);   // the twins are to its left
+                en_past    = enemy_half(i) == PAST_HALF;
+                en_wounded = enemy_hit[i];
+            end
         end
     end
+
+    logic        en_next;
+    logic [4:0]  en_col, en_row;
+    logic [12:0] en_addr;
+    logic [11:0] en_colour;
+    logic        en_here, en_wounded_here;
+    assign en_next = en_next_each != '0;
+    assign en_col  = en_flip ? 5'd31 - (en_dx >> 1) : en_dx >> 1;   // offset / 2
+    assign en_row  = en_dy >> 1;
+    assign en_addr = {en_past, enemy_frame, en_row, en_col};   // frames 0-3 future, 4-7 past
+
+    sprite_rom #(.WORDS(8192), .FILE("enemy.mem")) u_enemy_rom (
+        .clk(clk), .addr(en_addr), .data(en_colour));
+
+    always_ff @(posedge clk) begin
+        en_here         <= en_next;
+        en_wounded_here <= en_wounded;
+    end
+
+    // Projectiles: a 32 x 16 fireball picture, drawn twice as big (64 x 32),
+    // around each 8 x 8 projectile, in
+    // both halves, with its head at the front of the projectile. Mirrored when
+    // flying left. Again one memory serves all of them.
+    int   bu_dx, bu_dy;
+    logic bu_next, bu_flip;
+    always_comb begin
+        int px, py, sx, sy;   // signed: a fireball near x = 0 can start left of it
+        px      = next_x;
+        py      = half_y;
+        bu_dx   = 0;
+        bu_dy   = 0;
+        bu_next = 1'b0;
+        bu_flip = 1'b0;
+        for (int i = NUM_BULLETS - 1; i >= 0; i--) begin
+            sx = bullet_x[i];
+            sy = bullet_y[i];
+            if (!bullet_left[i]) sx = sx + BULLET_SIZE - 64;   // head at the front
+            sy = sy + BULLET_SIZE / 2 - 16;                    // centred on the projectile
+            if (bullet_active[i] && px >= sx && px < sx + 64 && py >= sy && py < sy + 32) begin
+                bu_next = 1'b1;
+                bu_dx   = px - sx;
+                bu_dy   = py - sy;
+                bu_flip = bullet_left[i];
+            end
+        end
+    end
+
+    logic [4:0]  bu_col;
+    logic [3:0]  bu_row;
+    logic [11:0] bu_addr;
+    logic [11:0] bu_colour;
+    logic        bu_here;
+    assign bu_col  = bu_flip ? 5'd31 - (bu_dx >> 1) : bu_dx >> 1;   // offset / 2
+    assign bu_row  = bu_dy >> 1;
+    assign bu_addr = {bullet_frame, bu_row, bu_col};   // frame*512 + row*32 + column
+
+    sprite_rom #(.WORDS(4096), .FILE("bullet.mem")) u_bullet_rom (
+        .clk(clk), .addr(bu_addr), .data(bu_colour));
+
+    always_ff @(posedge clk)
+        bu_here <= bu_next;
+
+    // A sprite shows at this pixel if the pixel is inside it and its picture
+    // is not transparent there
+    logic show_twins, show_enemy, show_bullet;
+    assign show_twins  = tw_here && tw_colour != TRANSPARENT;
+    assign show_enemy  = en_here && en_colour != TRANSPARENT;
+    assign show_bullet = bu_here && bu_colour != TRANSPARENT;
+
+    // An enemy shot once is drawn at half brightness: each colour shifted right
+    logic [11:0] en_dimmed;
+    assign en_dimmed = {1'b0, en_colour[11:9], 1'b0, en_colour[7:5], 1'b0, en_colour[3:1]};
 
     // Layers, front to back: the health bar, twins, the frame, projectiles,
     // enemies, walls, platforms, then the background. The frame is in front of
@@ -169,26 +300,16 @@ module drawcon #(
                 g = 4'h1;
                 b = 4'h1;
             end
-        end else if (blk_r != 4'h0 || blk_g != 4'h0 || blk_b != 4'h0) begin
-            r = blk_r;
-            g = blk_g;
-            b = blk_b;
+        end else if (show_twins) begin
+            {r, g, b} = tw_colour;
         end else if (in_frame) begin
             r = 4'hF;
             g = 4'hF;
             b = 4'hF;
-        end else if (on_bullet != '0) begin
-            r = 4'hF;
-            g = 4'hE;
-            b = 4'h3;
-        end else if ((on_enemy & ~enemy_hit) != '0) begin
-            r = 4'hF;   // an enemy not yet shot
-            g = 4'h0;
-            b = 4'h0;
-        end else if (on_enemy != '0) begin
-            r = 4'h8;   // an enemy shot once
-            g = 4'h0;
-            b = 4'h0;
+        end else if (show_bullet) begin
+            {r, g, b} = bu_colour;
+        end else if (show_enemy) begin
+            {r, g, b} = en_wounded_here ? en_dimmed : en_colour;
         end else if (on_wall != '0) begin
             r = 4'h8;
             g = 4'h5;

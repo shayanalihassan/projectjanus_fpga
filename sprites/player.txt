@@ -1,0 +1,8 @@
+past_idle      frames 0-3
+past_run       frames 4-9
+past_shoot     frames 10-12
+past_jump      frames 13-13
+future_idle    frames 14-17
+future_run     frames 18-23
+future_shoot   frames 24-25
+future_jump    frames 26-26

@@ -1,0 +1,2 @@
+future_idle    frames 0-3
+past_idle      frames 4-7

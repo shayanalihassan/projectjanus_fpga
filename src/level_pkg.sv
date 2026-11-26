@@ -47,9 +47,13 @@ package level_pkg;
         return (r >> lsb) & ((64'd1 << width) - 1);
     endfunction
 
-    // An enemy: always 32 x 32, so just its half and top-left corner
+    // Enemies are 64 x 64: a 32 x 32 picture drawn twice as big
+    localparam int ENEMY_W   = 64;
+    localparam int ENEMY_H   = 64;
+
+    // An enemy: always 64 x 64, so just its half and top-left corner
     function automatic logic [63:0] at(input int half, input int x, input int y);
-        return rect(0, half, x, y, 32, 32);
+        return rect(0, half, x, y, ENEMY_W, ENEMY_H);
     endfunction
 
     // ---------------------------------------------------------------------
@@ -63,7 +67,7 @@ package level_pkg;
              0: return rect(WALL,     BOTH,    320, 330, 192,  60);   // facility
              1: return rect(PLATFORM, BOTTOM,  712, 300,  96,  16);   // step to the first wall
              2: return rect(WALL,     TOP,     860, 230,  32, 160);   // first twin wall
-             3: return rect(WALL,     BOTTOM,  980,  10, 200, 320);   // low ceiling over the enemy
+             3: return rect(WALL,     BOTTOM,  980,  10, 200, 300);   // low ceiling over the enemy
             // Region 2: the crater (1280-2559)
              4: return rect(WALL,     BOTH,   1320, 280,  48, 110);   // crater rim
              5: return rect(WALL,     TOP,    1520,  10, 160, 290);   // crater overhang
@@ -87,7 +91,7 @@ package level_pkg;
             21: return rect(PLATFORM, BOTTOM, 4176, 140,  64,  16);   // stair 4
             22: return rect(PLATFORM, TOP,    4268,  90,  64,  16);   // stair 5
             23: return rect(WALL,     BOTH,   4380,  90,  32, 300);   // great wall
-            24: return rect(WALL,     TOP,    4560,  10, 140, 320);   // tunnel ceiling
+            24: return rect(WALL,     TOP,    4560,  10, 140, 300);   // tunnel ceiling
             25: return rect(PLATFORM, TOP,    4780, 300,  64,  16);   // step out of the tunnel
             26: return rect(WALL,     BOTTOM, 4880, 240,  40, 150);   // ruined tower 1
             27: return rect(WALL,     TOP,    4980, 270,  40, 120);   // ruined tower 2
@@ -107,33 +111,31 @@ package level_pkg;
     // own half.
     // ---------------------------------------------------------------------
     localparam int NUM_ENEMY = 17;
-    localparam int ENEMY_W   = 32;
-    localparam int ENEMY_H   = 32;
 
     function automatic logic [63:0] enemy(input int i);
         case (i)
             // Region 1: the Janus facility (0-1279)
-             0: return at(BOTTOM,  600, 358);   // first enemy
-             1: return at(TOP,    1060, 358);   // under the other half's low ceiling
+             0: return at(BOTTOM,   600, 326);   // first enemy
+             1: return at(TOP,     1060, 326);   // under the other half's low ceiling
             // Region 2: the crater (1280-2559)
-             2: return at(BOTTOM, 1440, 358);   // crater floor
-             3: return at(BOTTOM, 1620, 358);   // under the other half's overhang
-             4: return at(TOP,    1892, 198);   // guarding crater step 2
-             5: return at(TOP,    2300, 358);   // where you land
+             2: return at(BOTTOM,  1440, 326);   // crater floor
+             3: return at(BOTTOM,  1620, 326);   // under the other half's overhang
+             4: return at(TOP,     1892, 166);   // guarding crater step 2
+             5: return at(TOP,     2300, 326);   // where you land
             // Region 3: the large building (2560-3839)
-             6: return at(BOTTOM, 3060, 258);   // floor 1
-             7: return at(TOP,    2900, 158);   // floor 2
-             8: return at(TOP,    3420, 358);   // outside the building
+             6: return at(BOTTOM,  3060, 226);   // floor 1
+             7: return at(TOP,     2900, 126);   // floor 2
+             8: return at(TOP,     3420, 326);   // outside the building
             // Region 4: the staircase and the great wall (3840-5119)
-             9: return at(BOTTOM, 4192, 108);   // on stair 4
-            10: return at(TOP,    4480, 358);   // where you land
-            11: return at(BOTTOM, 4620, 358);   // in the tunnel
+             9: return at(BOTTOM,  4176,  76);   // on stair 4
+            10: return at(TOP,     4480, 326);   // where you land
+            11: return at(BOTTOM,  4620, 326);   // in the tunnel
             // Region 5: the arena (5120-6399)
-            12: return at(TOP,    5300, 358);   // arena floor
-            13: return at(TOP,    5468, 198);   // on arena 2
-            14: return at(BOTTOM, 5648, 128);   // on arena 3
-            15: return at(TOP,    5848, 168);   // on arena 4
-            16: return at(BOTTOM, 6240,  98);   // on the dais
+            12: return at(TOP,     5300, 326);   // arena floor
+            13: return at(TOP,     5468, 166);   // on arena 2
+            14: return at(BOTTOM,  5648,  96);   // on arena 3
+            15: return at(TOP,     5848, 136);   // on arena 4
+            16: return at(BOTTOM,  6240,  66);   // on the dais
             default: return at(TOP, 0, 0);
         endcase
     endfunction

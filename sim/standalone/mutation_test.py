@@ -97,8 +97,8 @@ MUTANTS = [
 
 BENCHES = {
     "vga_out": [("vga_out_tb", ["src/vga_out.sv", "sim/vga_out_tb.sv"])],
-    "drawcon": [("drawcon_tb", ["src/level_pkg.sv", "src/drawcon.sv", "sim/drawcon_tb.sv"])],
-    "game_top": [("game_top_tb", ["src/vga_out.sv", "src/level_pkg.sv", "src/drawcon.sv", "src/game_top.sv",
+    "drawcon": [("drawcon_tb", ["src/level_pkg.sv", "src/sprite_rom.sv", "src/drawcon.sv", "sim/drawcon_tb.sv"])],
+    "game_top": [("game_top_tb", ["src/vga_out.sv", "src/level_pkg.sv", "src/sprite_rom.sv", "src/drawcon.sv", "src/game_top.sv",
                                   "sim/standalone/ip_stubs.sv", "sim/game_top_tb.sv"])],
 }
 
@@ -117,7 +117,8 @@ def run(index):
         binary = root / f"{top}.vvp"
         subprocess.run([iverilog, "-g2012", "-s", top, "-o", str(binary)] + [str(root / f) for f in files], check=True)
         try:
-            out = subprocess.run([vvp, str(binary)], capture_output=True, text=True, timeout=500).stdout
+            out = subprocess.run([vvp, str(binary)], capture_output=True, text=True, timeout=500,
+                                 cwd=root / "sprites").stdout   # where the .mem files are
         except subprocess.TimeoutExpired:
             return label, "CAUGHT (hang)"
         if "PASS" in out and "FAIL" not in out:
