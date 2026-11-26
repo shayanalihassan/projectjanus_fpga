@@ -1,7 +1,8 @@
 `timescale 1ns / 1ps
 
 // sprite_rom: a read-only memory holding sprite pictures, one 12-bit colour
-// (4 bits each of red, green and blue) per word. It is the code-based way of
+// (4 bits each of red, green and blue) per word, or several colours side by
+// side in a wider word (the tile memory holds two). It is the code-based way of
 // making a sprite memory that the course's sprite guide mentions, instead of
 // the Block Memory Generator: the rom_style attribute tells Vivado to build it
 // from block RAM, and $readmemh fills it from a .mem file made by
@@ -15,14 +16,15 @@
 // is found by name.
 module sprite_rom #(
     parameter int WORDS = 1024,          // number of pixels stored
+    parameter int WIDTH = 12,            // bits per word: one 12-bit colour
     parameter     FILE  = "sprite.mem"   // made by sprites/sprite_convert.py
 ) (
     input  logic                     clk,
     input  logic [$clog2(WORDS)-1:0] addr,
-    output logic [11:0]              data
+    output logic [WIDTH-1:0]         data
 );
 
-    (* rom_style = "block" *) logic [11:0] mem [WORDS];
+    (* rom_style = "block" *) logic [WIDTH-1:0] mem [WORDS];
 
     initial $readmemh(FILE, mem);
 

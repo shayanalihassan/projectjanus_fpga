@@ -76,10 +76,14 @@ module drawcon #(
     logic [12:0] world_x;
     assign world_x = draw_x + cam_x;
 
-    // The next pixel's position in the level: the sprite memories are asked
-    // for its colour now, and answer when it is drawn
+    // The position in the level two pixels ahead. Each memory lookup is split
+    // over two clock cycles so that neither step is too slow for the 83 MHz
+    // pixel clock: in the first cycle the address is worked out for the pixel
+    // two ahead and stored in a register; in the second the memory reads it.
+    // The colour then arrives just as that pixel is drawn. Whether the pixel
+    // is inside the sprite is delayed by two registers to match.
     logic [12:0] next_x;
-    assign next_x = world_x + 13'd1;
+    assign next_x = world_x + 13'd2;
 
     logic [3:0] bg_r, bg_g, bg_b;
 
@@ -120,7 +124,31 @@ module drawcon #(
         end
     end
 
-    // Platforms (grey) and walls (brown), each drawn in its own half, or in both.
+    // Tiles: platforms and walls are filled with a repeating 32 x 32 picture,
+    // red brick and dark brick in the past, steel panels and dark steel
+    // in the future. The tile is fixed to the LEVEL, not the screen (column =
+    // level x mod 32, row = half y mod 32), so the bricks scroll with the level.
+    // Each memory word holds the wall colour and the platform colour for the
+    // same spot side by side, so the word can be fetched before knowing which
+    // kind of solid the pixel is in. Like the sprites, the memory is asked
+    // about the pixel two ahead and answers as that pixel is drawn.
+    logic        tile_future;
+    logic [10:0] tile_addr, tile_addr_q;
+    logic [23:0] tile_word;
+    logic [11:0] wall_colour, plat_colour;
+    assign tile_future = in_bottom != (PAST_HALF == BOTTOM);
+    assign tile_addr   = {tile_future, half_y[4:0], next_x[4:0]};   // half*1024 + row*32 + column
+
+    always_ff @(posedge clk)
+        tile_addr_q <= tile_addr;   // cycle 1: the address
+
+    sprite_rom #(.WORDS(2048), .WIDTH(24), .FILE("tiles.mem")) u_tile_rom (   // cycle 2: the read
+        .clk(clk), .addr(tile_addr_q), .data(tile_word));
+
+    assign wall_colour = tile_word[23:12];
+    assign plat_colour = tile_word[11:0];
+
+    // Platforms and walls, each drawn in its own half, or in both.
     // The generate loop builds one set of comparators per solid, all working at
     // once. Each solid's edges are constants, worked out from level_pkg when the
     // design is built.
@@ -141,10 +169,11 @@ module drawcon #(
     end
 
     // ---------------------------------------------------------------------
-    // Sprites. Each one works the same way: for the next pixel, find which
-    // object (if any) covers it, and the row and column inside that object's
-    // picture; look up the colour; and register "inside" alongside, so both
-    // describe the pixel being drawn one cycle later.
+    // Sprites. Each one works the same way: for the pixel two ahead, find
+    // which object (if any) covers it, and the row and column inside that
+    // object's picture; register the address; look up the colour; and delay
+    // "inside" by two registers alongside, so both describe the pixel being
+    // drawn two cycles later.
     // ---------------------------------------------------------------------
 
     // The twins: 32 x 32 pictures drawn twice as big (64 x 64 on screen), the
@@ -154,8 +183,9 @@ module drawcon #(
     logic        tw_next;        // the next pixel is inside the twins
     logic [4:0]  tw_col, tw_row; // and where inside their picture
     logic [4:0]  tw_frame;
-    logic [14:0] tw_addr;
+    logic [14:0] tw_addr, tw_addr_q;
     logic [11:0] tw_colour;
+    logic        tw_next_q;      // the same, one cycle later
     logic        tw_here;        // the pixel being drawn is inside the twins
     logic [12:0] tw_dx;
     logic [9:0]  tw_dy;
@@ -170,10 +200,13 @@ module drawcon #(
     assign tw_addr  = {tw_frame, tw_row, tw_col};   // frame*1024 + row*32 + column
 
     sprite_rom #(.WORDS(27648), .FILE("player.mem")) u_player_rom (
-        .clk(clk), .addr(tw_addr), .data(tw_colour));
+        .clk(clk), .addr(tw_addr_q), .data(tw_colour));
 
-    always_ff @(posedge clk)
-        tw_here <= tw_next;
+    always_ff @(posedge clk) begin
+        tw_addr_q <= tw_addr;
+        tw_next_q <= tw_next;
+        tw_here   <= tw_next_q;
+    end
 
     // Enemies: 32 x 32 pictures drawn twice as big, an alien knight in the
     // future and a rival detective in the past. Each enemy is drawn only in
@@ -211,8 +244,9 @@ module drawcon #(
 
     logic        en_next;
     logic [4:0]  en_col, en_row;
-    logic [12:0] en_addr;
+    logic [12:0] en_addr, en_addr_q;
     logic [11:0] en_colour;
+    logic        en_next_q, en_wounded_q;
     logic        en_here, en_wounded_here;
     assign en_next = en_next_each != '0;
     assign en_col  = en_flip ? 5'd31 - (en_dx >> 1) : en_dx >> 1;   // offset / 2
@@ -220,11 +254,14 @@ module drawcon #(
     assign en_addr = {en_past, enemy_frame, en_row, en_col};   // frames 0-3 future, 4-7 past
 
     sprite_rom #(.WORDS(8192), .FILE("enemy.mem")) u_enemy_rom (
-        .clk(clk), .addr(en_addr), .data(en_colour));
+        .clk(clk), .addr(en_addr_q), .data(en_colour));
 
     always_ff @(posedge clk) begin
-        en_here         <= en_next;
-        en_wounded_here <= en_wounded;
+        en_addr_q       <= en_addr;
+        en_next_q       <= en_next;
+        en_wounded_q    <= en_wounded;
+        en_here         <= en_next_q;
+        en_wounded_here <= en_wounded_q;
     end
 
     // Projectiles: a 32 x 16 fireball picture, drawn twice as big (64 x 32),
@@ -257,18 +294,22 @@ module drawcon #(
 
     logic [4:0]  bu_col;
     logic [3:0]  bu_row;
-    logic [11:0] bu_addr;
+    logic [11:0] bu_addr, bu_addr_q;
     logic [11:0] bu_colour;
+    logic        bu_next_q;
     logic        bu_here;
     assign bu_col  = bu_flip ? 5'd31 - (bu_dx >> 1) : bu_dx >> 1;   // offset / 2
     assign bu_row  = bu_dy >> 1;
     assign bu_addr = {bullet_frame, bu_row, bu_col};   // frame*512 + row*32 + column
 
     sprite_rom #(.WORDS(4096), .FILE("bullet.mem")) u_bullet_rom (
-        .clk(clk), .addr(bu_addr), .data(bu_colour));
+        .clk(clk), .addr(bu_addr_q), .data(bu_colour));
 
-    always_ff @(posedge clk)
-        bu_here <= bu_next;
+    always_ff @(posedge clk) begin
+        bu_addr_q <= bu_addr;
+        bu_next_q <= bu_next;
+        bu_here   <= bu_next_q;
+    end
 
     // A sprite shows at this pixel if the pixel is inside it and its picture
     // is not transparent there
@@ -311,13 +352,9 @@ module drawcon #(
         end else if (show_enemy) begin
             {r, g, b} = en_wounded_here ? en_dimmed : en_colour;
         end else if (on_wall != '0) begin
-            r = 4'h8;
-            g = 4'h5;
-            b = 4'h2;
+            {r, g, b} = wall_colour;
         end else if (on_plat != '0) begin
-            r = 4'hA;
-            g = 4'hA;
-            b = 4'hA;
+            {r, g, b} = plat_colour;
         end else begin
             r = bg_r;
             g = bg_g;

@@ -2,7 +2,7 @@
 
 A game written in SystemVerilog for the **Digilent Nexys A7** FPGA board, as the class project for CS256 (Computer Architecture). It is a simplified remake of an earlier game of mine, *Project Janus*, and recreates the idea behind the Nintendo DS game *Chronos Twins*: one player who exists in two points in time at once. See [the game concept](#game-concept).
 
-**Current stage: a full level with platforming, enemies and combat.** The design drives a 1280×800 @ 60 Hz VGA signal split into two 1280×400 halves. A twin (64×64) appears at the same spot in each half. Left and right walk, up jumps, and gravity pulls the twins down. The level is five screens wide (6400 pixels) and split into five regions: a facility, a crater, a large building, a staircase and an arena. It has 34 platforms (grey) and walls (brown), each in the top half, the bottom half or both, and 17 enemies (red). Platforms and walls are solid from every side, and one in **either** half stops both twins, so one twin can stand on thin air or bump its head on nothing. A camera scrolls the level smoothly; the white frame stays fixed while the level slides behind it. The centre button fires a yellow projectile in the direction the twins face, up to 10 at once; they stop at platforms, walls and enemies. Touching an enemy costs 20 of the twins' 100 health, shown in a bar in the top-left corner of the bottom half, and knocks them back. Two hits kill an enemy. Running out of health restarts the level. The twins, enemies and projectiles are animated sprites from block RAM: a detective in the past (top) half and a sci-fi soldier in the future (bottom) half, alien knights and a rival detective as enemies, and fireballs, each 32×32 (fireballs 32×16) picture drawn twice as big. Platforms, walls and backgrounds are still plain colours.
+**Current stage: a full level with platforming, enemies and combat.** The design drives a 1280×800 @ 60 Hz VGA signal split into two 1280×400 halves. A twin (64×64) appears at the same spot in each half. Left and right walk, up jumps, and gravity pulls the twins down. The level is five screens wide (6400 pixels) and split into five regions: a facility, a crater, a large building, a staircase and an arena. It has 34 platforms and walls, each in the top half, the bottom half or both, and 17 enemies (red). Platforms and walls are solid from every side, and one in **either** half stops both twins, so one twin can stand on thin air or bump its head on nothing. A camera scrolls the level smoothly; the white frame stays fixed while the level slides behind it. The centre button fires a yellow projectile in the direction the twins face, up to 10 at once; they stop at platforms, walls and enemies. Touching an enemy costs 20 of the twins' 100 health, shown in a bar in the top-left corner of the bottom half, and knocks them back. Two hits kill an enemy. Running out of health restarts the level. The twins, enemies and projectiles are animated sprites from block RAM: a detective in the past (top) half and a sci-fi soldier in the future (bottom) half, alien knights and a rival detective as enemies, and fireballs, each 32×32 (fireballs 32×16) picture drawn twice as big. Platforms and walls are tiled from block RAM too: red brick and dark brick in the past, steel panels and dark steel in the future. Backgrounds are still plain colours.
 
 | Check | Status |
 | --- | --- |
@@ -140,6 +140,8 @@ projectjanus_fpga/
 │   ├── player.mem/.coe/.txt The twins: 27 frames (.txt lists which frame is which)
 │   ├── enemy.mem/.coe/.txt  The enemies: 8 frames
 │   ├── bullet.mem/.coe/.txt The projectile: 8 frames
+│   ├── make_tiles.py        Draws the platform and wall tiles, writes tiles.mem/.coe
+│   ├── tiles.mem/.coe       Platform and wall tiles for both halves
 │   └── preview/             Every frame as it will look on the board
 ├── sim/                     Testbenches for Vivado
 │   ├── vga_out_tb.sv        Checks all VGA timing, cycle by cycle
@@ -246,7 +248,7 @@ The level is a **package**: a set of definitions that both `drawcon` (to draw th
  2: return rect(WALL,     TOP,     860, 230,  32, 160);   // first twin wall
 ```
 
-- `kind` is `PLATFORM` (drawn grey) or `WALL` (drawn brown: walls, buildings, ceilings). Both are **solid from every side**: the twins land on top, bump their heads on the underside, and are stopped by the sides.
+- `kind` is `PLATFORM` (drawn as brick in the past, steel panels in the future) or `WALL` (dark brick in the past, dark steel in the future: walls, buildings, ceilings). Both are **solid from every side**: the twins land on top, bump their heads on the underside, and are stopped by the sides.
 - `half` is `TOP`, `BOTTOM` or `BOTH`. `BOTH` is for things that exist at both points in time. The half only decides where a solid is **drawn**: for the physics, every solid counts for both twins.
 - `x` and `y` are the top-left corner (level x, and half y), and the floor of each half is at y 390.
 
@@ -426,8 +428,8 @@ Then it decides the colour from eight layers, front to back. The first layer wit
 | 3. Frame | White (F,F,F) | Within 10 pixels of the edge of either half | **Screen** x, so it does not scroll |
 | 4. Projectiles | Yellow (F,E,3) | Inside any of the 8×8 projectiles, in **both** halves | Level x |
 | 5. Enemies | Red (F,0,0), or darker (8,0,0) once shot | Inside a live enemy **that belongs to the half being drawn** | Level x |
-| 6. Walls | Brown (8,5,2) | Inside a wall **in the half being drawn**, or in both | Level x |
-| 7. Platforms | Grey (A,A,A) | Inside a platform **in the half being drawn**, or in both | Level x |
+| 6. Walls | Tile memory: dark brick (past), dark steel (future) | Inside a wall **in the half being drawn**, or in both | Level x |
+| 7. Platforms | Tile memory: brick (past), steel panel (future) | Inside a platform **in the half being drawn**, or in both | Level x |
 | 8. Background | Navy (1,2,5), with a lighter dot (3,4,8) every 64 pixels | Everywhere else | Level x for the dots |
 
 - **Everything except the frame uses level x**, so it scrolls. The frame uses screen x, so it stays still and the level slides behind it. The frame is drawn in front of the walls and platforms for that reason.
@@ -457,10 +459,13 @@ The twins, enemies and projectiles are pictures stored in block RAM, as the demo
 | `player.mem` | 27 | 331,776 | Past twin (DETECTIVE): idle 4, run 6, shoot 3, jump 1. Future twin (SCI_FI_CHARACTER): idle 4, run 6, shoot 2, jump 1 |
 | `enemy.mem` | 8 | 98,304 | Alien knight (future) and NYPD detective (past), 4 idle frames each |
 | `bullet.mem` | 8 | 49,152 | Fireball, 32 × 16 |
+| `tiles.mem` | 2 | 49,152 | Platform and wall tiles, 24-bit words: {wall colour, platform colour}. Half 0 past (brick, dark brick), half 1 future (steel panel, dark steel) |
 
-All three together use about 13 of the board's 135 36-kilobit block RAMs. To change a sprite, edit the frame lists at the top of the converter or the art, run `python3 sprites/sprite_convert.py`, and check `sprites/preview/`. If frame numbers change, update the constants at the top of `game_top.sv` from `sprites/player.txt`.
+All four together use about 14 of the board's 135 36-kilobit block RAMs. To change a sprite, edit the frame lists at the top of the converter or the art, run `python3 sprites/sprite_convert.py`, and check `sprites/preview/`. If frame numbers change, update the constants at the top of `game_top.sv` from `sprites/player.txt`.
 
-**The memory delay.** A block RAM answers one clock cycle after it is asked, which the course guide warns about. So for each sprite, `drawcon` works out the address for the **next** pixel, one to the right, and registers whether that pixel is inside the sprite alongside the memory's answer. Both then describe the pixel being drawn. The only pixel this gets wrong is the first of each row, which is always under the white frame.
+**The memory delay.** A block RAM answers one clock cycle after it is asked, which the course guide warns about. Working out a sprite's address (comparing the pixel with every enemy or projectile, then subtracting) and reading the memory in the same cycle was too slow for the 83 MHz pixel clock: Vivado reported failing timing. So each lookup is split over two cycles. `drawcon` works out the address for the pixel **two** to the right and stores it in a register; in the next cycle the memory reads that address; its answer arrives just as that pixel is drawn. Whether the pixel is inside the sprite is delayed by two registers to match. This is pipelining: each step gets a whole clock cycle. The only pixels this gets wrong are the first two of each row, which are always under the white frame.
+
+**Tiles.** Platforms and walls are filled with a repeating 32 × 32 picture drawn by `sprites/make_tiles.py` (original art, so no credits needed). The tile is fixed to the level, not the screen: the column is the level x mod 32 and the row is the half y mod 32, which are just the low 5 bits of each, so the bricks scroll with the level. Each memory word holds the wall colour and the platform colour for the same spot side by side, so the memory can be asked before knowing which kind of solid the next pixel is in. The address is `{half, row, column}`. To change the tiles, edit `make_tiles.py` and run `python3 sprites/make_tiles.py`.
 
 **Choosing the frame.** `game_top` picks each twin's frame once per tick: the jump frame in the air, the shooting pose for 0.2 s after firing, the run animation while left or right is held, and idle otherwise. A counter steps the animations 12 times a second; it counts 0 to 11, a multiple of every animation's length, so each one loops evenly. The top half shows the past twin's frame and the bottom half the future twin's, from the same position. Facing left reads each row backwards, so no mirrored copies are stored. Enemies face the twins, and are drawn at half brightness once shot.
 
@@ -577,7 +582,7 @@ Menu names can differ slightly between Vivado versions. Vivado only runs on Wind
 
 1. **File → Add Sources… → Add or create design sources → Add Files**.
 2. Select **all five** files in `src/`: `vga_out.sv`, `drawcon.sv`, `game_top.sv`, `level_pkg.sv` and `sprite_rom.sv`.
-3. **Also add the three sprite memory files** in `sprites/`: `player.mem`, `enemy.mem` and `bullet.mem`. Vivado lists them as *Memory Initialization Files*. Without them the sprites come out blank.
+3. **Also add the four memory files** in `sprites/`: `player.mem`, `enemy.mem`, `bullet.mem` and `tiles.mem`. Vivado lists them as *Memory Initialization Files*. Without them the sprites come out blank.
 4. **Untick "Copy sources into project"**, so that edits go to the files Git tracks. **Finish**.
 
 `game_top` will show missing modules (`clk_wiz_0`, `clk_wiz_1`) until the next step.
@@ -652,7 +657,7 @@ To run one:
 5. Connect the board's **PROG/UART** micro-USB port to your computer and connect a VGA cable to a monitor. Turn the board on.
 6. Click **Open Hardware Manager → Open Target → Auto Connect → Program Device**, choose your device, leave the suggested `.bit` file and click **Program**. Or program it from a Mac, below.
 
-**What you should see:** two navy halves, each with a white frame, and an orange twin standing on the floor at the left of each. A green health bar is in the top-left corner of the bottom half, and a red enemy stands near the start, in the bottom half only. The left and right buttons walk, up jumps and the centre button fires a yellow projectile. Walking into the enemy costs health, knocks the twins back and makes them blink; two shots kill it. Walking right, the level scrolls; grey platforms alternate between the halves, and brown walls stop both twins.
+**What you should see:** two navy halves, each with a white frame, and an orange twin standing on the floor at the left of each. A green health bar is in the top-left corner of the bottom half, and a red enemy stands near the start, in the bottom half only. The left and right buttons walk, up jumps and the centre button fires a yellow projectile. Walking into the enemy costs health, knocks the twins back and makes them blink; two shots kill it. Walking right, the level scrolls; brick and steel platforms alternate between the halves, and dark brick and dark steel walls stop both twins.
 
 ### Programming the board from a Mac
 
