@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "Vgame_top.h"
@@ -42,6 +44,22 @@ public:
     Vgame_top& top() { return *top_; }
     const uint32_t* framebuffer() const { return fb_.data(); }
 
+    // The 7-segment display as text, left digit first, and the lit LEDs
+    std::string display() const {
+        std::string text;
+        for (int d = 7; d >= 0; d--) {
+            const uint8_t on = uint8_t(~digits_[d]) & 0x7F;   // active low
+            const char* chars = "0123456789HP";
+            const uint8_t shapes[] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x76, 0x73};
+            char c = on ? '?' : ' ';
+            for (int k = 0; k < 12; k++)
+                if (on == shapes[k]) c = chars[k];
+            text += c;
+        }
+        return text;
+    }
+    int leds_lit() const { return __builtin_popcount(top_->LED); }
+
     // Runs until the start of the next frame
     void run_frame() {
         Vgame_top& top = *top_;
@@ -68,6 +86,13 @@ public:
                                       (uint32_t{top.pix_g} * 17u) << 8 | (uint32_t{top.pix_b} * 17u);
             }
 
+            // The 7-segment display shows one digit at a time: remember the
+            // segments of whichever digit is lit (anodes are active low)
+            for (int d = 0; d < 8; d++)
+                if (!((top.AN >> d) & 1))
+                    digits_[d] = uint8_t(top.CA | top.CB << 1 | top.CC << 2 | top.CD << 3 |
+                                         top.CE << 4 | top.CF << 5 | top.CG << 6);
+
             top.clk = 0;
             top.eval();
 
@@ -83,6 +108,7 @@ private:
     int v_ = 0;
     bool prev_hsync_ = false;
     bool prev_vsync_ = false;
+    uint8_t digits_[8] = {0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F};
 };
 
 // Returns false when the user asks to quit
@@ -147,16 +173,50 @@ Rect twin_rect(Vgame_top& top) {
     return r;
 }
 
-bool is_background(uint32_t c) { return c == 0xFF112255u || c == 0xFF334488u; }
+// The background picture, read from the same file as the hardware's memory
+// (the simulator runs in the sprites folder), so the self-test can tell which
+// pixels are background
+std::vector<uint32_t> load_background() {
+    std::vector<uint32_t> words(65536, 0);
+    std::ifstream file("backgrounds.mem");
+    for (auto& w : words) {
+        unsigned v = 0;
+        if (!(file >> std::hex >> v)) break;
+        w = 0xFF000000u | ((v >> 8) & 15) * 17u << 16 | ((v >> 4) & 15) * 17u << 8 | (v & 15) * 17u;
+    }
+    return words;
+}
+
+const std::vector<uint32_t>& background() {
+    static const std::vector<uint32_t> words = load_background();
+    return words;
+}
+
+// The background colour at a screen x and half y: the picture is drawn 4 times
+// as big and scrolls at half the camera's speed, as in drawcon
+uint32_t background_at(int x, int y, bool bottom, int cam_x) {
+    const int col = ((x + cam_x / 2) >> 2) & 255;
+    return background()[(bottom ? 32768 : 0) + (y >> 2) * 256 + col];
+}
+
+// A pixel is background if it matches the picture there, allowing for the
+// picture's 4-pixel blocks being off by one pixel
+bool is_background(uint32_t c, int x, int y, bool bottom, int cam_x) {
+    for (int dx = -1; dx <= 1; dx++)
+        if (c == background_at(x + dx, y, bottom, cam_x)) return true;
+    return false;
+}
+
+int cam_of(Vgame_top& top) { return int(top.rootp->game_top__DOT__cam_x); }
 
 // Counts the pixels in a rectangle of one half that are not background
-int drawn_pixels(const uint32_t* fb, int x0, int y0, int x1, int y1, bool bottom) {
+int drawn_pixels(const uint32_t* fb, int cam_x, int x0, int y0, int x1, int y1, bool bottom) {
     int count = 0;
     const int first = bottom ? kHeight / 2 : 0;
     for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++)
             if (x >= 0 && x < kWidth && y >= 0 && y < kHeight / 2 &&
-                !is_background(fb[(first + y) * kWidth + x]))
+                !is_background(fb[(first + y) * kWidth + x], x, y, bottom, cam_x))
                 count++;
     return count;
 }
@@ -181,8 +241,8 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     // Checks the twins' position, and that their sprite is drawn there in both halves
     auto expect = [&](const char* what, int x, int y) {
         const Rect r = twin_rect(sim.top());
-        const int top_px = drawn_pixels(sim.framebuffer(), r.x0, r.y0, r.x1, r.y1, false);
-        const int bottom_px = drawn_pixels(sim.framebuffer(), r.x0, r.y0, r.x1, r.y1, true);
+        const int top_px = drawn_pixels(sim.framebuffer(), cam_of(sim.top()), r.x0, r.y0, r.x1, r.y1, false);
+        const int bottom_px = drawn_pixels(sim.framebuffer(), cam_of(sim.top()), r.x0, r.y0, r.x1, r.y1, true);
         const bool pos_ok = r.x0 == x && r.y0 == y;
         const bool drawn_ok = top_px >= 150 && bottom_px >= 150;
         std::printf("%-12s twins at (%d,%d), expected (%d,%d); sprite pixels %d top, %d bottom %s\n", what,
@@ -208,18 +268,25 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     expect("start", 40, 326);
     const uint32_t corner = sim.framebuffer()[0];
     const uint32_t middle = sim.framebuffer()[100 * kWidth + 100];
-    std::printf("border %08X, background %08X\n", corner, middle);
-    if (corner != 0xFFFFFFFFu || middle != 0xFF112255u) errors++;
+    std::printf("border %08X, background %08X (expected %08X)\n", corner, middle, background_at(100, 100, false, cam_of(sim.top())));
+    if (corner != 0xFFFFFFFFu || !is_background(middle, 100, 100, false, cam_of(sim.top()))) errors++;
 
     // The health bar is full, in the top-left corner of the bottom half, and the
     // first enemy (x 600, y 326) is drawn in the bottom half only
     const uint32_t health = sim.framebuffer()[430 * kWidth + 30];
-    const int enemy_px = drawn_pixels(sim.framebuffer(), 600, 326, 663, 389, true);
-    const int no_enemy_px = drawn_pixels(sim.framebuffer(), 600, 326, 663, 389, false);
+    const int enemy_px = drawn_pixels(sim.framebuffer(), cam_of(sim.top()), 600, 326, 663, 389, true);
+    const int no_enemy_px = drawn_pixels(sim.framebuffer(), cam_of(sim.top()), 600, 326, 663, 389, false);
     const bool hud_ok = health == 0xFF22CC22u && enemy_px >= 150 && no_enemy_px == 0;
     std::printf("%-12s health bar %08X, enemy sprite pixels %d, above it %d %s\n", "start", health,
                 enemy_px, no_enemy_px, hud_ok ? "ok" : "FAIL");
     if (!hud_ok) errors++;
+
+    // The board: the 7-segment display reads HP 100 and all 16 LEDs are lit
+    const std::string seg = sim.display();
+    const bool board_ok = seg == "HP   100" && sim.leds_lit() == 16;
+    std::printf("%-12s 7-segment [%s], LEDs %d/16 %s\n", "start", seg.c_str(), sim.leds_lit(),
+                board_ok ? "ok" : "FAIL");
+    if (!board_ok) errors++;
 
     const auto moved = [&](SDL_Keycode key, const char* name, int dx, int dy) {
         const Rect before = twin_rect(sim.top());
@@ -244,8 +311,8 @@ int selftest(Simulator& sim, SDL_Renderer* renderer, SDL_Texture* texture) {
     advance(3);
     push_key(SDLK_SPACE, false);
     const Rect twin = twin_rect(sim.top());
-    const int top_shot = drawn_pixels(sim.framebuffer(), twin.x1 + 1, twin.y0, twin.x1 + 160, twin.y1, false);
-    const int bottom_shot = drawn_pixels(sim.framebuffer(), twin.x1 + 1, twin.y0, twin.x1 + 160, twin.y1, true);
+    const int top_shot = drawn_pixels(sim.framebuffer(), cam_of(sim.top()), twin.x1 + 1, twin.y0, twin.x1 + 160, twin.y1, false);
+    const int bottom_shot = drawn_pixels(sim.framebuffer(), cam_of(sim.top()), twin.x1 + 1, twin.y0, twin.x1 + 160, twin.y1, true);
     const bool shot_ok = top_shot >= 20 && bottom_shot >= 20;
     std::printf("%-12s fireball pixels right of the twins: %d top, %d bottom %s\n", "spacebar", top_shot,
                 bottom_shot, shot_ok ? "ok" : "FAIL");
@@ -317,9 +384,10 @@ int main(int argc, char** argv) {
             title_frames++;
             const double since_title = (frame_start - title_start) / ticks_per_ms;
             if (since_title >= 1000.0) {
-                char title[80];
-                std::snprintf(title, sizeof(title), "Project Janus A7 - %.0f fps (hardware: 60)",
-                              title_frames * 1000.0 / since_title);
+                char title[160];
+                std::snprintf(title, sizeof(title),
+                              "Project Janus A7 - %.0f fps (hardware: 60) - 7-seg [%s] - LEDs %d/16",
+                              title_frames * 1000.0 / since_title, sim.display().c_str(), sim.leds_lit());
                 SDL_SetWindowTitle(window, title);
                 title_start = frame_start;
                 title_frames = 0;

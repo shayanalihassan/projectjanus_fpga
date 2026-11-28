@@ -19,7 +19,7 @@ verilator --cc --exe --build -j 0 -O3 --x-assign fast --x-initial fast --noasser
     -Wno-fatal -Wno-WIDTH -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND \
     --top-module game_top --Mdir "$out" -o janus_live \
     -CFLAGS "-O3 $(sdl2-config --cflags)" -LDFLAGS "$(sdl2-config --libs) -Wl,-rpath,$(sdl2-config --prefix)/lib" \
-    "$repo/src/vga_out.sv" "$repo/src/level_pkg.sv" "$repo/src/sprite_rom.sv" "$repo/src/drawcon.sv" \
+    "$repo/src/vga_out.sv" "$repo/src/level_pkg.sv" "$repo/src/sprite_rom.sv" "$repo/src/drawcon.sv" "$repo/src/board_io.sv" \
     "$repo/src/game_top.sv" \
     "$here/live_stubs.sv" "$here/live_main.cpp" > "$out.log" 2>&1 || {
     cat "$out.log" >&2

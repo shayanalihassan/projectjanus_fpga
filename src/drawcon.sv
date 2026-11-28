@@ -108,22 +108,6 @@ module drawcon #(
     assign in_frame = draw_x < BORDER || draw_x >= SCREEN_W - BORDER ||
                       half_y < BORDER || half_y >= HALF_H - BORDER;
 
-    // Background: navy with a small dot every 64 pixels. The dots belong to the
-    // level, so they scroll and show that the camera is moving.
-    logic on_dot;
-    assign on_dot = (world_x[5:1] == 5'd16) && (half_y[5:1] == 5'd16);
-    always_comb begin
-        if (on_dot) begin
-            bg_r = 4'h3;
-            bg_g = 4'h4;
-            bg_b = 4'h8;
-        end else begin
-            bg_r = 4'h1;
-            bg_g = 4'h2;
-            bg_b = 4'h5;
-        end
-    end
-
     // Tiles: platforms and walls are filled with a repeating 32 x 32 picture,
     // red brick and dark brick in the past, steel panels and dark steel
     // in the future. The tile is fixed to the LEVEL, not the screen (column =
@@ -147,6 +131,28 @@ module drawcon #(
 
     assign wall_colour = tile_word[23:12];
     assign plat_colour = tile_word[11:0];
+
+    // Background: a picture from block RAM, a city at dusk in the past and a
+    // neon city at night in the future. It is 256 x 100 pixels, drawn 4 times as
+    // big (each picture pixel covers 4 x 4 screen pixels), so the position in
+    // the picture is the screen position / 4: just drop the 2 lowest bits. It
+    // repeats every 1024 pixels from left to right (the column wraps around at
+    // 256 by itself), and moves at half the camera's speed, so it looks further
+    // away than the level (parallax). Like the tiles, the address is worked out
+    // for the pixel two ahead and registered, then the memory is read.
+    logic [12:0] bg_x;
+    logic [15:0] bg_addr, bg_addr_q;
+    logic [11:0] bg_colour;
+    assign bg_x    = draw_x + 13'd2 + (cam_x >> 1);
+    assign bg_addr = {tile_future, half_y[8:2], bg_x[9:2]};   // half*32768 + row*256 + column
+
+    always_ff @(posedge clk)
+        bg_addr_q <= bg_addr;
+
+    sprite_rom #(.WORDS(65536), .FILE("backgrounds.mem")) u_bg_rom (
+        .clk(clk), .addr(bg_addr_q), .data(bg_colour));
+
+    assign {bg_r, bg_g, bg_b} = bg_colour;
 
     // Platforms and walls, each drawn in its own half, or in both.
     // The generate loop builds one set of comparators per solid, all working at

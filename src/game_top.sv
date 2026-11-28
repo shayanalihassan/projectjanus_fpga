@@ -35,7 +35,13 @@ module game_top #(
     output logic [3:0] pix_g,
     output logic [3:0] pix_b,
     output logic       hsync,
-    output logic       vsync
+    output logic       vsync,
+    // Health on the board: the LEDs as a bar, the 7-segment display as a number.
+    // The names match the Nexys A7 constraints file.
+    output logic [15:0] LED,
+    output logic       CA, CB, CC, CD, CE, CF, CG,   // segments, active low
+    output logic       DP,                           // decimal point, active low
+    output logic [7:0] AN                            // digit anodes, active low
 );
 
     import level_pkg::*;
@@ -479,6 +485,16 @@ module game_top #(
         .r(draw_r),
         .g(draw_g),
         .b(draw_b)
+    );
+
+    // Health on the LEDs and the 7-segment display
+    board_io u_board_io (
+        .clk(slowclk),
+        .health(health),
+        .led(LED),
+        .seg({CG, CF, CE, CD, CC, CB, CA}),
+        .dp(DP),
+        .an(AN)
     );
 
     vga_out u_vga (

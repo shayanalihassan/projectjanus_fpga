@@ -98,7 +98,7 @@ MUTANTS = [
 BENCHES = {
     "vga_out": [("vga_out_tb", ["src/vga_out.sv", "sim/vga_out_tb.sv"])],
     "drawcon": [("drawcon_tb", ["src/level_pkg.sv", "src/sprite_rom.sv", "src/drawcon.sv", "sim/drawcon_tb.sv"])],
-    "game_top": [("game_top_tb", ["src/vga_out.sv", "src/level_pkg.sv", "src/sprite_rom.sv", "src/drawcon.sv", "src/game_top.sv",
+    "game_top": [("game_top_tb", ["src/vga_out.sv", "src/level_pkg.sv", "src/sprite_rom.sv", "src/drawcon.sv", "src/board_io.sv", "src/game_top.sv",
                                   "sim/standalone/ip_stubs.sv", "sim/game_top_tb.sv"])],
 }
 
