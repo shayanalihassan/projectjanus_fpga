@@ -132,9 +132,15 @@ module game_top #(
     end
 
     // The controls: a board button OR the matching key on a USB keyboard
-    // (arrows or WASD to move and jump, space to fire)
+    // (arrows or WASD to move and jump, space to fire). The keyboard's flags
+    // come from the 5 MHz clock, so the controls are stored in registers on
+    // the game clock before the game uses them: a signal crossing from one
+    // clock to another goes through a register on the new clock. Without it,
+    // the animation logic linked the 5 MHz clock straight to the 83 MHz sprite
+    // memories, and that path failed timing. The game reads the controls once
+    // per tick anyway, so this adds no noticeable delay.
     logic key_left, key_right, key_up, key_down, key_fire;
-    logic press_l, press_r, press_u, press_c;
+    logic press_l = 1'b0, press_r = 1'b0, press_u = 1'b0, press_c = 1'b0;
 
     ps2_keyboard u_keyboard (
         .clk(slowclk),
@@ -147,10 +153,12 @@ module game_top #(
         .key_fire(key_fire)
     );
 
-    assign press_l = btn_l || key_left;
-    assign press_r = btn_r || key_right;
-    assign press_u = btn_u || key_up;
-    assign press_c = btn_c || key_fire;
+    always_ff @(posedge gameclk) begin
+        press_l <= btn_l || key_left;
+        press_r <= btn_r || key_right;
+        press_u <= btn_u || key_up;
+        press_c <= btn_c || key_fire;
+    end
 
     // ---------------------------------------------------------------------
     // Game state: one position and one vertical speed, shared by both twins
