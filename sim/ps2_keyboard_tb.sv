@@ -10,13 +10,13 @@ module ps2_keyboard_tb;
     always #100 clk = ~clk;
 
     logic ps2_clk = 1, ps2_data = 1;
-    logic key_left, key_right, key_up, key_down, key_fire;
+    logic key_left, key_right, key_up, key_down, key_fire, key_reset;
     int   errors = 0;
 
     ps2_keyboard uut (
         .clk(clk), .ps2_clk(ps2_clk), .ps2_data(ps2_data),
         .key_left(key_left), .key_right(key_right), .key_up(key_up),
-        .key_down(key_down), .key_fire(key_fire)
+        .key_down(key_down), .key_fire(key_fire), .key_reset(key_reset)
     );
 
     // One PS/2 bit: 40 us low and 40 us high, about 12.5 kHz like a real keyboard
@@ -84,6 +84,14 @@ module ps2_keyboard_tb;
         #1500000;
         send_byte(8'h23);                                       // D down
         check("D after a broken byte", 5'b01000);
+
+        send_byte(8'hF0); send_byte(8'h23);                     // D up
+        send_byte(8'h2D);                                       // R down: reset
+        if (key_reset !== 1'b1) begin $display("FAIL R (reset) pressed"); errors++; end
+        else $display("ok   R (reset) pressed");
+        send_byte(8'hF0); send_byte(8'h2D);                     // R up
+        if (key_reset !== 1'b0) begin $display("FAIL R (reset) released"); errors++; end
+        else $display("ok   R (reset) released");
 
         if (errors == 0) $display("ps2_keyboard_tb: PASS");
         else             $display("ps2_keyboard_tb: FAIL with %0d errors", errors);

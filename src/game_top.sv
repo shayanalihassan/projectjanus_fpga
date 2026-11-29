@@ -132,15 +132,17 @@ module game_top #(
     end
 
     // The controls: a board button OR the matching key on a USB keyboard
-    // (arrows or WASD to move and jump, space to fire). The keyboard's flags
+    // (arrows or WASD to move and jump, space to fire), and the down button or
+    // R to restart the level. The keyboard's flags
     // come from the 5 MHz clock, so the controls are stored in registers on
     // the game clock before the game uses them: a signal crossing from one
     // clock to another goes through a register on the new clock. Without it,
     // the animation logic linked the 5 MHz clock straight to the 83 MHz sprite
     // memories, and that path failed timing. The game reads the controls once
     // per tick anyway, so this adds no noticeable delay.
-    logic key_left, key_right, key_up, key_down, key_fire;
+    logic key_left, key_right, key_up, key_down, key_fire, key_reset;
     logic press_l = 1'b0, press_r = 1'b0, press_u = 1'b0, press_c = 1'b0;
+    logic press_reset = 1'b0;
 
     ps2_keyboard u_keyboard (
         .clk(slowclk),
@@ -150,7 +152,8 @@ module game_top #(
         .key_right(key_right),
         .key_up(key_up),
         .key_down(key_down),
-        .key_fire(key_fire)
+        .key_fire(key_fire),
+        .key_reset(key_reset)
     );
 
     always_ff @(posedge gameclk) begin
@@ -158,6 +161,7 @@ module game_top #(
         press_r <= btn_r || key_right;
         press_u <= btn_u || key_up;
         press_c <= btn_c || key_fire;
+        press_reset <= btn_d || key_reset;
     end
 
     // ---------------------------------------------------------------------
@@ -389,8 +393,9 @@ module game_top #(
     // Update the game state once per game tick
     always_ff @(posedge gameclk) begin
         btn_c_prev <= press_c;
-        if (dead) begin
-            // Out of health: everything goes back to the start of the level
+        if (dead || press_reset) begin
+            // Out of health, or the reset (down button or R): everything goes
+            // back to the start of the level
             blkpos_x      <= X_START;
             blkpos_y      <= Y_START;
             vel_y         <= 8'sd0;

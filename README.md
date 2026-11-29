@@ -489,10 +489,10 @@ All five together use about 40 of the board's 135 36-kilobit block RAMs. To chan
 
 ### Keyboard
 
-`src/ps2_keyboard.sv` lets a plain wired USB keyboard, plugged into the board's **USB HOST** port, play the game alongside the buttons: the arrow keys or **WASD** move and jump, and **space** fires. In `game_top` each control is the board button OR the matching key.
+`src/ps2_keyboard.sv` lets a plain wired USB keyboard, plugged into the board's **USB HOST** port, play the game alongside the buttons: the arrow keys or **WASD** move and jump, **space** fires, and **R** restarts the level (as does the board's **down** button). In `game_top` each control is the board button OR the matching key.
 
 - The board's USB helper chip turns the keyboard into the old **PS/2** signal: a clock and a data wire (`PS2_CLK` F4, `PS2_DATA` B2), high when idle. Each byte is 11 bits (start 0, 8 data bits lowest first, parity, stop 1), read on the falling edges of the PS/2 clock.
-- A key press sends the key's scan code; a release sends `F0` and then the code. Arrow keys send `E0` first. The module keeps one "held" flag per game key: left `E0 6B` or A `1C`, right `E0 74` or D `23`, up `E0 75` or W `1D`, down `E0 72` or S `1B`, fire: space `29`.
+- A key press sends the key's scan code; a release sends `F0` and then the code. Arrow keys send `E0` first. The module keeps one "held" flag per game key: left `E0 6B` or A `1C`, right `E0 74` or D `23`, up `E0 75` or W `1D`, down `E0 72` or S `1B`, fire: space `29`, reset: R `2D`.
 - Both wires come from outside the FPGA, so they pass through two flip-flops (a synchroniser) first. If a byte stops half way, the bit count starts over after 1 ms with no clock edges.
 - It runs on the 5 MHz clock, hundreds of times faster than the PS/2 clock, so no edge is missed.
 - `sim/ps2_keyboard_tb.sv` pretends to be a keyboard, sending real PS/2 bytes, and checks presses, releases, arrows against WASD, keys held together, and recovery from a broken byte. Wireless keyboards, keyboards with a built-in hub and Bluetooth keyboards may not work with the board's USB chip.

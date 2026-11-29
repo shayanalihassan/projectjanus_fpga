@@ -15,7 +15,7 @@
 //
 //     left:  left arrow (E0 6B) or A (1C)      right: right arrow (E0 74) or D (23)
 //     up:    up arrow   (E0 75) or W (1D)      down:  down arrow  (E0 72) or S (1B)
-//     fire:  space (29)
+//     fire:  space (29)                         reset: R (2D)
 //
 // The two wires come from outside the FPGA and change at any time, so each
 // goes through two flip-flops first (a synchroniser), as for any outside
@@ -30,7 +30,8 @@ module ps2_keyboard (
     output logic key_right,
     output logic key_up,
     output logic key_down,
-    output logic key_fire
+    output logic key_fire,
+    output logic key_reset
 );
 
     // Synchronisers, then the last value of the clock to find falling edges
@@ -81,11 +82,13 @@ module ps2_keyboard (
     logic extended = 1'b0;
     logic release_ = 1'b0;
     logic held_left = 1'b0, held_right = 1'b0, held_up = 1'b0, held_down = 1'b0, held_fire = 1'b0;
+    logic held_reset = 1'b0;
     assign key_left  = held_left;
     assign key_right = held_right;
     assign key_up    = held_up;
     assign key_down  = held_down;
     assign key_fire  = held_fire;
+    assign key_reset = held_reset;
 
     always_ff @(posedge clk) begin
         if (got_byte) begin
@@ -101,6 +104,7 @@ module ps2_keyboard (
                     {1'b1, 8'h75}, {1'b0, 8'h1D}: held_up    <= !release_;
                     {1'b1, 8'h72}, {1'b0, 8'h1B}: held_down  <= !release_;
                     {1'b0, 8'h29}:                held_fire  <= !release_;
+                    {1'b0, 8'h2D}:                held_reset <= !release_;
                     default: ;
                 endcase
                 extended <= 1'b0;
