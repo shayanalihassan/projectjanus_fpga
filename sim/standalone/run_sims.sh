@@ -22,10 +22,11 @@ src="$repo/src"
 cp "$repo"/sprites/*.mem "$out/"
 
 run vga_out_tb "$src/vga_out.sv" "$repo/sim/vga_out_tb.sv"
+run ps2_keyboard_tb "$src/ps2_keyboard.sv" "$repo/sim/ps2_keyboard_tb.sv"
 run drawcon_tb "$src/level_pkg.sv" "$src/sprite_rom.sv" "$src/drawcon.sv" "$repo/sim/drawcon_tb.sv"
-run game_top_tb "$src/vga_out.sv" "$src/level_pkg.sv" "$src/sprite_rom.sv" "$src/drawcon.sv" "$src/board_io.sv" "$src/game_top.sv" \
+run game_top_tb "$src/vga_out.sv" "$src/level_pkg.sv" "$src/sprite_rom.sv" "$src/drawcon.sv" "$src/board_io.sv" "$src/ps2_keyboard.sv" "$src/game_top.sv" \
     "$here/ip_stubs.sv" "$repo/sim/game_top_tb.sv"
-run frame_dump_tb "$src/vga_out.sv" "$src/level_pkg.sv" "$src/sprite_rom.sv" "$src/drawcon.sv" "$src/board_io.sv" "$src/game_top.sv" \
+run frame_dump_tb "$src/vga_out.sv" "$src/level_pkg.sv" "$src/sprite_rom.sv" "$src/drawcon.sv" "$src/board_io.sv" "$src/ps2_keyboard.sv" "$src/game_top.sv" \
     "$here/ip_stubs.sv" "$here/frame_dump_tb.sv"
 
 for frame in start combat hurt moved; do

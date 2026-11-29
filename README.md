@@ -85,8 +85,8 @@ The owners have yet to decide:
 | --- | --- |
 | User control of a moving object, respecting screen boundaries (2.5) | Done: the twins walk, jump and fall, and stay inside the frame and the level |
 | A map or multiple objects, and interactions between them such as collisions (2.5) | Done: a scrolling five-screen level with platforms, walls and ceilings in both halves, the twin collision rule, 17 enemies that hurt the twins, and projectiles that kill them |
-| Extra features using other board inputs and outputs (2) | Done: health on the 16 LEDs as a bar and on the 7-segment display as a number (`board_io.sv`) |
-| Use of sprites from a memory block (2) | In progress: the twins, enemies and projectiles are animated sprites from block RAM. Platform, wall and background art still to come. See [Sprites](#sprites) |
+| Extra features using other board inputs and outputs (2) | Done: health on the 16 LEDs as a bar and on the 7-segment display as a number (`board_io.sv`), and a USB keyboard as a second controller (`ps2_keyboard.sv`) |
+| Use of sprites from a memory block (2) | Done: the twins, enemies and projectiles are animated sprites from block RAM, and the platforms, walls and backgrounds are tiled pictures from block RAM. See [Sprites](#sprites) |
 | Creative design ideas (1) | The twin mechanic itself |
 
 ### Notes for contributors and coding agents
@@ -134,7 +134,8 @@ projectjanus_fpga/
 │   ├── drawcon.sv           Decides the colour of each pixel
 │   ├── level_pkg.sv         The level: its width, platforms and walls, shared by drawcon and game_top
 │   ├── sprite_rom.sv        A sprite memory (block RAM), loaded from a .mem file
-│   └── board_io.sv          Health on the LEDs and the 7-segment display
+│   ├── board_io.sv          Health on the LEDs and the 7-segment display
+│   └── ps2_keyboard.sv      Reads a USB keyboard (as PS/2): arrows/WASD and space
 ├── sprites/                 Sprite art and the memory files made from it
 │   ├── art/                 The original PNG sprite sheets
 │   ├── sprite_convert.py    Turns the art into .mem and .coe files, and previews
@@ -486,6 +487,16 @@ All five together use about 40 of the board's 135 36-kilobit block RAMs. To chan
 - **Multiplexing:** the 8 digits share the 7 segment wires (CA to CG), so only one digit can be lit at a time. A 16-bit counter on the 5 MHz clock picks the digit from its top 3 bits; each digit is lit for 1.6 ms and all 8 take 13 ms, about 76 times a second, so the eye sees them all at once. Anodes and segments are active low.
 - The live simulator decodes the display and the LEDs into its window title, and its self-test checks they read `HP   100` and 16/16 at the start.
 
+### Keyboard
+
+`src/ps2_keyboard.sv` lets a plain wired USB keyboard, plugged into the board's **USB HOST** port, play the game alongside the buttons: the arrow keys or **WASD** move and jump, and **space** fires. In `game_top` each control is the board button OR the matching key.
+
+- The board's USB helper chip turns the keyboard into the old **PS/2** signal: a clock and a data wire (`PS2_CLK` F4, `PS2_DATA` B2), high when idle. Each byte is 11 bits (start 0, 8 data bits lowest first, parity, stop 1), read on the falling edges of the PS/2 clock.
+- A key press sends the key's scan code; a release sends `F0` and then the code. Arrow keys send `E0` first. The module keeps one "held" flag per game key: left `E0 6B` or A `1C`, right `E0 74` or D `23`, up `E0 75` or W `1D`, down `E0 72` or S `1B`, fire: space `29`.
+- Both wires come from outside the FPGA, so they pass through two flip-flops (a synchroniser) first. If a byte stops half way, the bit count starts over after 1 ms with no clock edges.
+- It runs on the 5 MHz clock, hundreds of times faster than the PS/2 clock, so no edge is missed.
+- `sim/ps2_keyboard_tb.sv` pretends to be a keyboard, sending real PS/2 bytes, and checks presses, releases, arrows against WASD, keys held together, and recovery from a broken byte. Wireless keyboards, keyboards with a built-in hub and Bluetooth keyboards may not work with the board's USB chip.
+
 ## The modules
 
 ### `vga_out.sv`: VGA timing
@@ -596,7 +607,7 @@ Menu names can differ slightly between Vivado versions. Vivado only runs on Wind
 ### 2. Add the design sources
 
 1. **File → Add Sources… → Add or create design sources → Add Files**.
-2. Select **all six** files in `src/`: `vga_out.sv`, `drawcon.sv`, `game_top.sv`, `level_pkg.sv`, `sprite_rom.sv` and `board_io.sv`.
+2. Select **all seven** files in `src/`: `vga_out.sv`, `drawcon.sv`, `game_top.sv`, `level_pkg.sv`, `sprite_rom.sv`, `board_io.sv` and `ps2_keyboard.sv`.
 3. **Also add the five memory files** in `sprites/`: `player.mem`, `enemy.mem`, `bullet.mem`, `tiles.mem` and `backgrounds.mem`. Vivado lists them as *Memory Initialization Files*. Without them the sprites come out blank.
 4. **Untick "Copy sources into project"**, so that edits go to the files Git tracks. **Finish**.
 

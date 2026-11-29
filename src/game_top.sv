@@ -41,7 +41,10 @@ module game_top #(
     output logic [15:0] LED,
     output logic       CA, CB, CC, CD, CE, CF, CG,   // segments, active low
     output logic       DP,                           // decimal point, active low
-    output logic [7:0] AN                            // digit anodes, active low
+    output logic [7:0] AN,                           // digit anodes, active low
+    // A USB keyboard in the "USB HOST" port, as PS/2 (see ps2_keyboard.sv)
+    input  logic       PS2_CLK,
+    input  logic       PS2_DATA
 );
 
     import level_pkg::*;
@@ -128,6 +131,27 @@ module game_top #(
         end
     end
 
+    // The controls: a board button OR the matching key on a USB keyboard
+    // (arrows or WASD to move and jump, space to fire)
+    logic key_left, key_right, key_up, key_down, key_fire;
+    logic press_l, press_r, press_u, press_c;
+
+    ps2_keyboard u_keyboard (
+        .clk(slowclk),
+        .ps2_clk(PS2_CLK),
+        .ps2_data(PS2_DATA),
+        .key_left(key_left),
+        .key_right(key_right),
+        .key_up(key_up),
+        .key_down(key_down),
+        .key_fire(key_fire)
+    );
+
+    assign press_l = btn_l || key_left;
+    assign press_r = btn_r || key_right;
+    assign press_u = btn_u || key_up;
+    assign press_c = btn_c || key_fire;
+
     // ---------------------------------------------------------------------
     // Game state: one position and one vertical speed, shared by both twins
     // ---------------------------------------------------------------------
@@ -196,9 +220,9 @@ module game_top #(
                 x_next = blkpos_x - KNOCK_STEP;
             else if (!knock_dir_left && blkpos_x <= X_MAX - KNOCK_STEP)
                 x_next = blkpos_x + KNOCK_STEP;
-        end else if (btn_l && blkpos_x >= X_MIN + X_STEP)
+        end else if (press_l && blkpos_x >= X_MIN + X_STEP)
             x_next = blkpos_x - X_STEP;
-        else if (btn_r && blkpos_x <= X_MAX - X_STEP)
+        else if (press_r && blkpos_x <= X_MAX - X_STEP)
             x_next = blkpos_x + X_STEP;
 
         // Platforms and walls from the side: if the step would take the twins
@@ -235,7 +259,7 @@ module game_top #(
         //    standing, and if not, gravity speeds up the fall.
         if (hit)
             vy_next = -KNOCK_HOP;
-        else if (btn_u && on_ground)
+        else if (press_u && on_ground)
             vy_next = -JUMP_V;
         else if (vel_y + GRAVITY > MAX_FALL)
             vy_next = MAX_FALL;
@@ -298,12 +322,12 @@ module game_top #(
     logic [NUM_ENEMY-1:0]   shot;    // enemies hit by a projectile this tick
 
     // Firing needs a fresh press, so holding the button does not fire repeatedly
-    assign fire = btn_c && !btn_c_prev;
+    assign fire = press_c && !btn_c_prev;
 
     always_comb begin
         // Left and right turn the twins, even when a wall stops them walking
-        if (btn_l)       facing_left_next = 1'b1;
-        else if (btn_r)  facing_left_next = 1'b0;
+        if (press_l)       facing_left_next = 1'b1;
+        else if (press_r)  facing_left_next = 1'b0;
         else             facing_left_next = facing_left;
 
         fired = 1'b0;
@@ -356,7 +380,7 @@ module game_top #(
 
     // Update the game state once per game tick
     always_ff @(posedge gameclk) begin
-        btn_c_prev <= btn_c;
+        btn_c_prev <= press_c;
         if (dead) begin
             // Out of health: everything goes back to the start of the level
             blkpos_x      <= X_START;
@@ -439,7 +463,7 @@ module game_top #(
         end else if (shoot_timer != 4'd0) begin
             past_frame   = PAST_SHOOT + anim_step % 3;
             future_frame = FUTURE_SHOOT + anim_step % 2;
-        end else if (btn_l || btn_r) begin
+        end else if (press_l || press_r) begin
             past_frame   = PAST_RUN + anim_step % 6;
             future_frame = FUTURE_RUN + anim_step % 6;
         end else begin

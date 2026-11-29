@@ -33,6 +33,8 @@ constexpr double kTargetFrameMs = 1000.0 * 1680 * 828 / 83.46e6;
 class Simulator {
 public:
     Simulator() : fb_(kWidth * kHeight, 0xFF000000u) {
+        top_->PS2_CLK = 1;    // no keyboard: both PS/2 lines idle high
+        top_->PS2_DATA = 1;
         top_->clk = 0;
         top_->eval();
         prev_hsync_ = top_->hsync;
