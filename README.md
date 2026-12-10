@@ -102,7 +102,7 @@ As in Vivado, `vga_out_tb` and `ps2_keyboard_tb` pass, while `drawcon_tb` and `g
 
 ## Credits
 
-Built by Shayan Ali Hassan and Yousef Alkhunaizi, with the help of AI coding assistants (Claude Code and Claude).
+Built by Shayan Ali Hassan and Yousef Alkhunaizi, with assistance from AI coding agents.
 
 - Past twin and enemies: [2D Platformer Detective Character Sprite](https://momongaa.itch.io/2d-platformer-detective-character-sprite) by MOMONGA.
 - Future twin and enemies: [2D Platformer Shooter Space Combat Suit Character Sprite](https://momongaa.itch.io/2d-platformer-shooter-space-combat-suit-character-sprite) by MOMONGA.
